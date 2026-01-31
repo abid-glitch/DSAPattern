@@ -1,0 +1,935 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DSA Pattern Recognition Master Cheatsheet</title>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'JetBrains Mono', monospace;
+            background: linear-gradient(135deg, #0a0e27 0%, #1a1f3a 50%, #0f1729 100%);
+            color: #e4e4e7;
+            padding: 2rem;
+            min-height: 100vh;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 3rem;
+            animation: fadeInDown 0.6s ease-out;
+        }
+
+        .header h1 {
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 3rem;
+            font-weight: 700;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 50%, #f093fb 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            margin-bottom: 0.5rem;
+            text-shadow: 0 0 30px rgba(102, 126, 234, 0.3);
+        }
+
+        .header p {
+            color: #a1a1aa;
+            font-size: 1rem;
+        }
+
+        .search-container {
+            max-width: 600px;
+            margin: 0 auto 3rem;
+            animation: fadeIn 0.8s ease-out 0.2s both;
+        }
+
+        .search-box {
+            width: 100%;
+            padding: 1rem 1.5rem;
+            background: rgba(30, 35, 60, 0.6);
+            border: 2px solid rgba(102, 126, 234, 0.3);
+            border-radius: 12px;
+            color: #e4e4e7;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 1rem;
+            transition: all 0.3s ease;
+            backdrop-filter: blur(10px);
+        }
+
+        .search-box:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 20px rgba(102, 126, 234, 0.4);
+        }
+
+        .search-box::placeholder {
+            color: #71717a;
+        }
+
+        .grid-container {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+            gap: 1.5rem;
+            max-width: 1800px;
+            margin: 0 auto;
+        }
+
+        .pattern-card {
+            background: rgba(30, 35, 60, 0.5);
+            border: 2px solid rgba(102, 126, 234, 0.2);
+            border-radius: 16px;
+            padding: 1.5rem;
+            transition: all 0.3s ease;
+            backdrop-filter: blur(10px);
+            position: relative;
+            overflow: hidden;
+            animation: fadeInUp 0.6s ease-out both;
+        }
+
+        .pattern-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 4px;
+            background: linear-gradient(90deg, var(--card-color), var(--card-color-light));
+            opacity: 0.8;
+        }
+
+        .pattern-card:hover {
+            transform: translateY(-4px);
+            border-color: var(--card-color);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), 0 0 20px var(--card-color-glow);
+        }
+
+        .pattern-card.hidden {
+            display: none;
+        }
+
+        .card-number {
+            position: absolute;
+            top: 1rem;
+            right: 1rem;
+            width: 36px;
+            height: 36px;
+            background: var(--card-color);
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            font-size: 1rem;
+            color: #0a0e27;
+        }
+
+        .card-title {
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 1.4rem;
+            font-weight: 700;
+            color: var(--card-color);
+            margin-bottom: 1rem;
+            padding-right: 3rem;
+        }
+
+        .section {
+            margin-bottom: 1rem;
+        }
+
+        .section-title {
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: #fbbf24;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            margin-bottom: 0.5rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .section-title::before {
+            content: '▸';
+            color: var(--card-color);
+        }
+
+        .section-content {
+            font-size: 0.9rem;
+            line-height: 1.6;
+            color: #d4d4d8;
+            padding-left: 1.2rem;
+        }
+
+        .keywords {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            padding-left: 1.2rem;
+        }
+
+        .keyword-tag {
+            background: rgba(102, 126, 234, 0.15);
+            border: 1px solid rgba(102, 126, 234, 0.3);
+            padding: 0.3rem 0.8rem;
+            border-radius: 6px;
+            font-size: 0.8rem;
+            color: #a5b4fc;
+            transition: all 0.2s ease;
+        }
+
+        .keyword-tag:hover {
+            background: rgba(102, 126, 234, 0.25);
+            border-color: #667eea;
+            transform: scale(1.05);
+        }
+
+        .problems-list {
+            padding-left: 1.2rem;
+        }
+
+        .problem-item {
+            font-size: 0.85rem;
+            color: #a1a1aa;
+            padding: 0.3rem 0;
+            border-left: 2px solid rgba(102, 126, 234, 0.3);
+            padding-left: 0.8rem;
+            margin-bottom: 0.4rem;
+            transition: all 0.2s ease;
+        }
+
+        .problem-item:hover {
+            border-color: var(--card-color);
+            color: #e4e4e7;
+            padding-left: 1rem;
+        }
+
+        .time-complexity {
+            background: rgba(34, 197, 94, 0.15);
+            border: 1px solid rgba(34, 197, 94, 0.3);
+            padding: 0.5rem 1rem;
+            border-radius: 8px;
+            font-size: 0.85rem;
+            color: #86efac;
+            margin-top: 1rem;
+            display: inline-block;
+        }
+
+        @keyframes fadeInDown {
+            from {
+                opacity: 0;
+                transform: translateY(-20px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+            }
+            to {
+                opacity: 1;
+            }
+        }
+
+        @keyframes fadeInUp {
+            from {
+                opacity: 0;
+                transform: translateY(20px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        /* Animation delays for cards */
+        .pattern-card:nth-child(1) { animation-delay: 0.05s; }
+        .pattern-card:nth-child(2) { animation-delay: 0.1s; }
+        .pattern-card:nth-child(3) { animation-delay: 0.15s; }
+        .pattern-card:nth-child(4) { animation-delay: 0.2s; }
+        .pattern-card:nth-child(5) { animation-delay: 0.25s; }
+        .pattern-card:nth-child(6) { animation-delay: 0.3s; }
+
+        @media (max-width: 768px) {
+            .header h1 {
+                font-size: 2rem;
+            }
+            
+            .grid-container {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .category-tag {
+            display: inline-block;
+            background: rgba(139, 92, 246, 0.15);
+            border: 1px solid rgba(139, 92, 246, 0.3);
+            padding: 0.25rem 0.6rem;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            color: #c4b5fd;
+            margin-top: 0.5rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🎯 DSA Pattern Recognition Master</h1>
+        <p>Your instant guide to identifying the right approach for any problem</p>
+    </div>
+
+    <div class="search-container">
+        <input type="text" class="search-box" id="searchBox" placeholder="🔍 Search patterns, keywords, or problem types...">
+    </div>
+
+    <div class="grid-container" id="patternsGrid">
+        <!-- Pattern cards will be generated here -->
+    </div>
+
+    <script>
+        const patterns = [
+            {
+                number: 1,
+                title: "Two Pointers",
+                color: "#3b82f6",
+                colorLight: "#60a5fa",
+                colorGlow: "rgba(59, 130, 246, 0.3)",
+                keywords: ["sorted array", "pair/triplet", "palindrome", "partition", "two ends", "opposite directions"],
+                trigger: "When you need to find pairs, check palindromes, or work from both ends of array/string. Works best on SORTED arrays or when comparing elements from opposite ends.",
+                problems: [
+                    "Two Sum (sorted)",
+                    "3Sum / 4Sum",
+                    "Container With Most Water",
+                    "Remove Duplicates",
+                    "Valid Palindrome",
+                    "Trapping Rain Water"
+                ],
+                timeComplexity: "O(n)",
+                category: "Array/String"
+            },
+            {
+                number: 2,
+                title: "Sliding Window",
+                color: "#8b5cf6",
+                colorLight: "#a78bfa",
+                colorGlow: "rgba(139, 92, 246, 0.3)",
+                keywords: ["subarray", "substring", "consecutive", "window size", "longest/shortest", "at most K", "contains all"],
+                trigger: "When dealing with CONTIGUOUS subarrays/substrings. Look for 'longest', 'shortest', 'at most K', 'contains all'. Fixed or variable window size.",
+                problems: [
+                    "Max Sum Subarray of Size K",
+                    "Longest Substring Without Repeating",
+                    "Minimum Window Substring",
+                    "Fruits Into Baskets",
+                    "Longest Repeating Character Replacement",
+                    "Permutation in String"
+                ],
+                timeComplexity: "O(n)",
+                category: "Array/String"
+            },
+            {
+                number: 3,
+                title: "Fast & Slow Pointers",
+                color: "#ec4899",
+                colorLight: "#f472b6",
+                colorGlow: "rgba(236, 72, 153, 0.3)",
+                keywords: ["linked list", "cycle detection", "middle element", "loop", "duplicate number", "circular"],
+                trigger: "For LINKED LIST problems involving cycles, middle elements, or circular detection. Also works for arrays when finding duplicates using Floyd's algorithm.",
+                problems: [
+                    "Linked List Cycle",
+                    "Find Duplicate Number",
+                    "Middle of Linked List",
+                    "Happy Number",
+                    "Palindrome Linked List",
+                    "Cycle Start Point"
+                ],
+                timeComplexity: "O(n), O(1) space",
+                category: "Linked List"
+            },
+            {
+                number: 4,
+                title: "Merge Intervals",
+                color: "#f59e0b",
+                colorLight: "#fbbf24",
+                colorGlow: "rgba(245, 158, 11, 0.3)",
+                keywords: ["intervals", "overlapping", "merge", "insert interval", "meeting rooms", "ranges"],
+                trigger: "When dealing with INTERVALS/RANGES that may overlap. Sort intervals by start time first, then merge/process.",
+                problems: [
+                    "Merge Intervals",
+                    "Insert Interval",
+                    "Meeting Rooms I/II",
+                    "Non-overlapping Intervals",
+                    "Minimum Meeting Rooms",
+                    "Employee Free Time"
+                ],
+                timeComplexity: "O(n log n)",
+                category: "Array"
+            },
+            {
+                number: 5,
+                title: "Cyclic Sort",
+                color: "#10b981",
+                colorLight: "#34d399",
+                colorGlow: "rgba(16, 185, 129, 0.3)",
+                keywords: ["numbers 1 to n", "missing number", "duplicate", "in-place", "continuous range", "find all"],
+                trigger: "When array contains numbers in range [1..n] or [0..n]. Place each number at its correct index (num-1 or num).",
+                problems: [
+                    "Missing Number",
+                    "Find All Duplicates",
+                    "Find Duplicate Number",
+                    "First Missing Positive",
+                    "Find All Missing Numbers",
+                    "Find Corrupt Pair"
+                ],
+                timeComplexity: "O(n), O(1) space",
+                category: "Array"
+            },
+            {
+                number: 6,
+                title: "In-place Reversal (Linked List)",
+                color: "#06b6d4",
+                colorLight: "#22d3ee",
+                colorGlow: "rgba(6, 182, 212, 0.3)",
+                keywords: ["reverse linked list", "reverse sublist", "k-group", "swap pairs", "in-place"],
+                trigger: "When you need to REVERSE a linked list or parts of it. Use 3 pointers: prev, curr, next.",
+                problems: [
+                    "Reverse Linked List",
+                    "Reverse Sublist",
+                    "Reverse K-Group",
+                    "Swap Nodes in Pairs",
+                    "Rotate List",
+                    "Reverse Between"
+                ],
+                timeComplexity: "O(n), O(1) space",
+                category: "Linked List"
+            },
+            {
+                number: 7,
+                title: "Tree BFS (Level Order)",
+                color: "#14b8a6",
+                colorLight: "#2dd4bf",
+                colorGlow: "rgba(20, 184, 166, 0.3)",
+                keywords: ["level by level", "layer by layer", "minimum depth", "level order", "right side view", "zigzag"],
+                trigger: "When you need to traverse tree LEVEL BY LEVEL. Use queue. Each level processes all nodes in queue at that time.",
+                problems: [
+                    "Level Order Traversal",
+                    "Zigzag Level Order",
+                    "Right Side View",
+                    "Minimum Depth",
+                    "Level Averages",
+                    "Connect Level Order Siblings"
+                ],
+                timeComplexity: "O(n)",
+                category: "Tree"
+            },
+            {
+                number: 8,
+                title: "Tree DFS",
+                color: "#84cc16",
+                colorLight: "#a3e635",
+                colorGlow: "rgba(132, 204, 22, 0.3)",
+                keywords: ["root to leaf", "path sum", "all paths", "diameter", "height", "recursive"],
+                trigger: "For ROOT-TO-LEAF paths, tree properties (height, diameter), or when you need ALL PATHS. Use recursion. Three types: Preorder, Inorder, Postorder.",
+                problems: [
+                    "Path Sum I/II/III",
+                    "Diameter of Tree",
+                    "Maximum Path Sum",
+                    "Lowest Common Ancestor",
+                    "Serialize/Deserialize",
+                    "Count Univalue Subtrees"
+                ],
+                timeComplexity: "O(n)",
+                category: "Tree"
+            },
+            {
+                number: 9,
+                title: "Binary Search",
+                color: "#ef4444",
+                colorLight: "#f87171",
+                colorGlow: "rgba(239, 68, 68, 0.3)",
+                keywords: ["sorted", "search", "find minimum", "find maximum", "rotated", "peak element", "search space"],
+                trigger: "Array/space is SORTED or ROTATED sorted. Find element, minimum, maximum. Can also work on answer space (minimize/maximize something).",
+                problems: [
+                    "Binary Search",
+                    "Search Rotated Array",
+                    "Find Peak Element",
+                    "Search 2D Matrix",
+                    "Koko Eating Bananas",
+                    "Capacity to Ship Packages"
+                ],
+                timeComplexity: "O(log n)",
+                category: "Array"
+            },
+            {
+                number: 10,
+                title: "Top K Elements (Heap)",
+                color: "#f97316",
+                colorLight: "#fb923c",
+                colorGlow: "rgba(249, 115, 22, 0.3)",
+                keywords: ["top k", "k largest", "k smallest", "k frequent", "kth", "heap", "priority queue"],
+                trigger: "When you need TOP K, KTH LARGEST/SMALLEST, K MOST FREQUENT. Use min-heap (size K) for largest, max-heap for smallest.",
+                problems: [
+                    "Kth Largest Element",
+                    "K Closest Points",
+                    "Top K Frequent",
+                    "Reorganize String",
+                    "K Closest Numbers",
+                    "Find Median from Stream"
+                ],
+                timeComplexity: "O(n log k)",
+                category: "Heap"
+            },
+            {
+                number: 11,
+                title: "K-way Merge (Heap)",
+                color: "#a855f7",
+                colorLight: "#c084fc",
+                colorGlow: "rgba(168, 85, 247, 0.3)",
+                keywords: ["k sorted", "merge k", "smallest range", "merge lists", "k arrays"],
+                trigger: "When merging K SORTED arrays/lists. Use min-heap with one element from each list. Always extract min and add next from same list.",
+                problems: [
+                    "Merge K Sorted Lists",
+                    "Kth Smallest in Matrix",
+                    "Smallest Range in K Lists",
+                    "Merge K Sorted Arrays",
+                    "Find K Pairs with Smallest Sums"
+                ],
+                timeComplexity: "O(n log k)",
+                category: "Heap"
+            },
+            {
+                number: 12,
+                title: "Binary Search Tree",
+                color: "#06b6d4",
+                colorLight: "#22d3ee",
+                colorGlow: "rgba(6, 182, 212, 0.3)",
+                keywords: ["BST", "inorder", "validate", "kth smallest", "LCA", "convert", "sorted"],
+                trigger: "Properties: LEFT < ROOT < RIGHT. Inorder gives sorted. Use these properties to optimize. Can convert to sorted array.",
+                problems: [
+                    "Validate BST",
+                    "Kth Smallest in BST",
+                    "LCA in BST",
+                    "Convert Sorted Array to BST",
+                    "Inorder Successor",
+                    "Recover BST"
+                ],
+                timeComplexity: "O(n) or O(h)",
+                category: "Tree"
+            },
+            {
+                number: 13,
+                title: "Graph BFS",
+                color: "#eab308",
+                colorLight: "#facc15",
+                colorGlow: "rgba(234, 179, 8, 0.3)",
+                keywords: ["shortest path", "level", "unweighted", "connected components", "grid", "all reachable"],
+                trigger: "For SHORTEST PATH in UNWEIGHTED graph. Also for finding all nodes at distance K, connected components. Use queue.",
+                problems: [
+                    "Number of Islands",
+                    "Shortest Path in Grid",
+                    "Word Ladder",
+                    "Rotting Oranges",
+                    "Open the Lock",
+                    "Walls and Gates"
+                ],
+                timeComplexity: "O(V + E)",
+                category: "Graph"
+            },
+            {
+                number: 14,
+                title: "Graph DFS",
+                color: "#22c55e",
+                colorLight: "#4ade80",
+                colorGlow: "rgba(34, 197, 94, 0.3)",
+                keywords: ["path exists", "all paths", "cycle detection", "connected components", "backtracking"],
+                trigger: "For finding ALL PATHS, checking if path exists, detecting CYCLES, exploring all possibilities. Use recursion or stack.",
+                problems: [
+                    "All Paths Source to Target",
+                    "Course Schedule (Cycle)",
+                    "Number of Provinces",
+                    "Clone Graph",
+                    "Surrounded Regions",
+                    "Pacific Atlantic Water Flow"
+                ],
+                timeComplexity: "O(V + E)",
+                category: "Graph"
+            },
+            {
+                number: 15,
+                title: "Topological Sort",
+                color: "#d946ef",
+                colorLight: "#e879f9",
+                colorGlow: "rgba(217, 70, 239, 0.3)",
+                keywords: ["dependencies", "prerequisites", "order", "DAG", "course schedule", "tasks"],
+                trigger: "For ordering tasks with DEPENDENCIES (DAG - Directed Acyclic Graph). Use Kahn's algorithm (BFS with indegree) or DFS.",
+                problems: [
+                    "Course Schedule I/II",
+                    "Task Scheduling",
+                    "Alien Dictionary",
+                    "Sequence Reconstruction",
+                    "Minimum Height Trees"
+                ],
+                timeComplexity: "O(V + E)",
+                category: "Graph"
+            },
+            {
+                number: 16,
+                title: "Union Find (Disjoint Set)",
+                color: "#f43f5e",
+                colorLight: "#fb7185",
+                colorGlow: "rgba(244, 63, 94, 0.3)",
+                keywords: ["connected components", "cycle", "redundant connection", "groups", "union", "find parent"],
+                trigger: "For DYNAMIC CONNECTIVITY: checking if nodes connected, merging components. Optimal for detecting cycles in undirected graphs.",
+                problems: [
+                    "Number of Connected Components",
+                    "Redundant Connection",
+                    "Accounts Merge",
+                    "Most Stones Removed",
+                    "Graph Valid Tree",
+                    "Smallest String with Swaps"
+                ],
+                timeComplexity: "O(α(n)) ≈ O(1)",
+                category: "Graph"
+            },
+            {
+                number: 17,
+                title: "Backtracking",
+                color: "#8b5cf6",
+                colorLight: "#a78bfa",
+                colorGlow: "rgba(139, 92, 246, 0.3)",
+                keywords: ["all combinations", "all permutations", "subsets", "generate all", "n-queens", "sudoku"],
+                trigger: "When you need to generate ALL POSSIBLE solutions, combinations, permutations. Try all options, backtrack if invalid.",
+                problems: [
+                    "Subsets / Subsets II",
+                    "Permutations",
+                    "Combination Sum",
+                    "N-Queens",
+                    "Sudoku Solver",
+                    "Word Search",
+                    "Generate Parentheses"
+                ],
+                timeComplexity: "O(2^n) or O(n!)",
+                category: "Recursion"
+            },
+            {
+                number: 18,
+                title: "Dynamic Programming (1D)",
+                color: "#06b6d4",
+                colorLight: "#22d3ee",
+                colorGlow: "rgba(6, 182, 212, 0.3)",
+                keywords: ["optimal", "maximum/minimum", "count ways", "fibonacci", "house robber", "climb stairs", "overlapping subproblems"],
+                trigger: "Optimization problems with OVERLAPPING SUBPROBLEMS. Look for 'max/min', 'count ways', 'is possible'. Current state depends on previous states.",
+                problems: [
+                    "Climbing Stairs",
+                    "House Robber",
+                    "Longest Increasing Subsequence",
+                    "Coin Change",
+                    "Decode Ways",
+                    "Word Break"
+                ],
+                timeComplexity: "O(n)",
+                category: "DP"
+            },
+            {
+                number: 19,
+                title: "Dynamic Programming (2D)",
+                color: "#3b82f6",
+                colorLight: "#60a5fa",
+                colorGlow: "rgba(59, 130, 246, 0.3)",
+                keywords: ["two strings", "grid", "matrix", "longest common", "edit distance", "unique paths"],
+                trigger: "When optimal solution depends on TWO DIMENSIONS: two strings (LCS, Edit Distance), grids (paths), two arrays. dp[i][j] pattern.",
+                problems: [
+                    "Longest Common Subsequence",
+                    "Edit Distance",
+                    "Unique Paths",
+                    "Minimum Path Sum",
+                    "Regular Expression Matching",
+                    "Interleaving String"
+                ],
+                timeComplexity: "O(m*n)",
+                category: "DP"
+            },
+            {
+                number: 20,
+                title: "0/1 Knapsack Pattern",
+                color: "#f59e0b",
+                colorLight: "#fbbf24",
+                colorGlow: "rgba(245, 158, 11, 0.3)",
+                keywords: ["subset sum", "partition", "target sum", "knapsack", "include/exclude", "achieve target"],
+                trigger: "Choose or don't choose items to ACHIEVE TARGET. Each item used ONCE. Decision: include or exclude current item.",
+                problems: [
+                    "0/1 Knapsack",
+                    "Subset Sum",
+                    "Partition Equal Subset Sum",
+                    "Target Sum",
+                    "Last Stone Weight II",
+                    "Ones and Zeroes"
+                ],
+                timeComplexity: "O(n*capacity)",
+                category: "DP"
+            },
+            {
+                number: 21,
+                title: "Unbounded Knapsack",
+                color: "#10b981",
+                colorLight: "#34d399",
+                colorGlow: "rgba(16, 185, 129, 0.3)",
+                keywords: ["unlimited supply", "coin change", "minimum coins", "rod cutting", "can reuse"],
+                trigger: "Similar to 0/1 Knapsack but items can be used UNLIMITED times. Think coin change with infinite coins of each type.",
+                problems: [
+                    "Coin Change",
+                    "Coin Change 2",
+                    "Unbounded Knapsack",
+                    "Rod Cutting",
+                    "Minimum Cost for Tickets"
+                ],
+                timeComplexity: "O(n*capacity)",
+                category: "DP"
+            },
+            {
+                number: 22,
+                title: "Monotonic Stack",
+                color: "#ef4444",
+                colorLight: "#f87171",
+                colorGlow: "rgba(239, 68, 68, 0.3)",
+                keywords: ["next greater", "next smaller", "previous greater", "histogram", "temperatures", "increasing/decreasing"],
+                trigger: "Finding NEXT/PREVIOUS GREATER/SMALLER element. Maintain stack in increasing or decreasing order. Pop when condition breaks.",
+                problems: [
+                    "Next Greater Element",
+                    "Daily Temperatures",
+                    "Largest Rectangle in Histogram",
+                    "Trapping Rain Water (stack)",
+                    "Sum of Subarray Minimums",
+                    "Asteroid Collision"
+                ],
+                timeComplexity: "O(n)",
+                category: "Stack"
+            },
+            {
+                number: 23,
+                title: "Prefix Sum / Cumulative Sum",
+                color: "#a855f7",
+                colorLight: "#c084fc",
+                colorGlow: "rgba(168, 85, 247, 0.3)",
+                keywords: ["subarray sum", "range sum", "cumulative", "precompute", "O(1) query"],
+                trigger: "When you need MULTIPLE RANGE SUM queries. Precompute prefix sums. sum(i,j) = prefix[j] - prefix[i-1]. Works with HashMap for subarray sum equals K.",
+                problems: [
+                    "Range Sum Query",
+                    "Subarray Sum Equals K",
+                    "Continuous Subarray Sum",
+                    "Find Pivot Index",
+                    "Product of Array Except Self",
+                    "Maximum Size Subarray Sum"
+                ],
+                timeComplexity: "O(n) precompute, O(1) query",
+                category: "Array"
+            },
+            {
+                number: 24,
+                title: "Bit Manipulation",
+                color: "#14b8a6",
+                colorLight: "#2dd4bf",
+                colorGlow: "rgba(20, 184, 166, 0.3)",
+                keywords: ["XOR", "single number", "bit", "power of two", "binary", "AND", "OR", "bit mask"],
+                trigger: "Problems involving BITS, finding unique numbers, checking power of 2. XOR properties: a^a=0, a^0=a. Useful for finding single/duplicate numbers.",
+                problems: [
+                    "Single Number",
+                    "Single Number II/III",
+                    "Power of Two",
+                    "Counting Bits",
+                    "Reverse Bits",
+                    "Missing Number (XOR)",
+                    "Sum of Two Integers"
+                ],
+                timeComplexity: "O(1) or O(n)",
+                category: "Math"
+            },
+            {
+                number: 25,
+                title: "Trie (Prefix Tree)",
+                color: "#f97316",
+                colorLight: "#fb923c",
+                colorGlow: "rgba(249, 115, 22, 0.3)",
+                keywords: ["prefix", "word search", "autocomplete", "dictionary", "starts with", "common prefix"],
+                trigger: "For PREFIX-based operations on strings. Insert/search/startsWith in O(m) where m is word length. Good for autocomplete, spell checkers.",
+                problems: [
+                    "Implement Trie",
+                    "Word Search II",
+                    "Design Add and Search Words",
+                    "Replace Words",
+                    "Longest Word in Dictionary",
+                    "Word Squares"
+                ],
+                timeComplexity: "O(m) per operation",
+                category: "Tree/String"
+            },
+            {
+                number: 26,
+                title: "Greedy Algorithms",
+                color: "#84cc16",
+                colorLight: "#a3e635",
+                colorGlow: "rgba(132, 204, 22, 0.3)",
+                keywords: ["locally optimal", "minimum", "maximum", "jump", "gas station", "activity selection"],
+                trigger: "Make LOCALLY OPTIMAL choice at each step hoping to find global optimum. Works when problem has greedy choice property. Often involves sorting first.",
+                problems: [
+                    "Jump Game I/II",
+                    "Gas Station",
+                    "Task Scheduler",
+                    "Partition Labels",
+                    "Minimum Arrows to Burst Balloons",
+                    "Non-overlapping Intervals"
+                ],
+                timeComplexity: "O(n) or O(n log n)",
+                category: "Greedy"
+            },
+            {
+                number: 27,
+                title: "Matrix Traversal Patterns",
+                color: "#ec4899",
+                colorLight: "#f472b6",
+                colorGlow: "rgba(236, 72, 153, 0.3)",
+                keywords: ["spiral", "rotate", "diagonal", "2D array", "matrix", "clockwise"],
+                trigger: "Traversing matrices in special patterns: spiral, diagonal, layer by layer, rotation. Often need careful boundary management.",
+                problems: [
+                    "Spiral Matrix",
+                    "Rotate Image",
+                    "Set Matrix Zeroes",
+                    "Diagonal Traverse",
+                    "Search 2D Matrix II",
+                    "Valid Sudoku"
+                ],
+                timeComplexity: "O(m*n)",
+                category: "Matrix"
+            },
+            {
+                number: 28,
+                title: "String Matching",
+                color: "#6366f1",
+                colorLight: "#818cf8",
+                colorGlow: "rgba(99, 102, 241, 0.3)",
+                keywords: ["substring", "pattern", "KMP", "Rabin-Karp", "needle in haystack", "repeated substring"],
+                trigger: "Finding PATTERN in string efficiently. KMP for O(n+m), Rabin-Karp with rolling hash. Also for repeated pattern detection.",
+                problems: [
+                    "Implement strStr()",
+                    "Repeated Substring Pattern",
+                    "Longest Happy Prefix",
+                    "Shortest Palindrome (KMP)",
+                    "Find All Anagrams"
+                ],
+                timeComplexity: "O(n+m) with KMP",
+                category: "String"
+            },
+            {
+                number: 29,
+                title: "Design Problems",
+                color: "#f43f5e",
+                colorLight: "#fb7185",
+                colorGlow: "rgba(244, 63, 94, 0.3)",
+                keywords: ["LRU", "LFU", "cache", "design", "implement", "data structure", "API"],
+                trigger: "Design custom data structures with specific operations. Combine multiple data structures (HashMap + LinkedList for LRU).",
+                problems: [
+                    "LRU Cache",
+                    "LFU Cache",
+                    "Min Stack",
+                    "Design HashMap",
+                    "Design Twitter",
+                    "Insert Delete GetRandom O(1)"
+                ],
+                timeComplexity: "Varies by operation",
+                category: "Design"
+            },
+            {
+                number: 30,
+                title: "Math & Geometry",
+                color: "#eab308",
+                colorLight: "#facc15",
+                colorGlow: "rgba(234, 179, 8, 0.3)",
+                keywords: ["geometry", "prime", "GCD", "factorial", "rectangle", "overlap", "coordinate"],
+                trigger: "Mathematical problems, geometry (rectangles, points), number theory (primes, GCD), combinatorics.",
+                problems: [
+                    "Rectangle Overlap",
+                    "Angle Between Clock Hands",
+                    "Count Primes",
+                    "Valid Square",
+                    "Permutation Sequence",
+                    "Pow(x, n)"
+                ],
+                timeComplexity: "Varies",
+                category: "Math"
+            }
+        ];
+
+        const container = document.getElementById('patternsGrid');
+        const searchBox = document.getElementById('searchBox');
+
+        // Generate cards
+        patterns.forEach(pattern => {
+            const card = document.createElement('div');
+            card.className = 'pattern-card';
+            card.style.setProperty('--card-color', pattern.color);
+            card.style.setProperty('--card-color-light', pattern.colorLight);
+            card.style.setProperty('--card-color-glow', pattern.colorGlow);
+            
+            card.innerHTML = `
+                <div class="card-number">${pattern.number}</div>
+                <h2 class="card-title">${pattern.title}</h2>
+                
+                <div class="section">
+                    <div class="section-title">🎯 When to Use</div>
+                    <div class="section-content">${pattern.trigger}</div>
+                </div>
+                
+                <div class="section">
+                    <div class="section-title">🔑 Keywords</div>
+                    <div class="keywords">
+                        ${pattern.keywords.map(kw => `<span class="keyword-tag">${kw}</span>`).join('')}
+                    </div>
+                </div>
+                
+                <div class="section">
+                    <div class="section-title">📝 Classic Problems</div>
+                    <div class="problems-list">
+                        ${pattern.problems.map(prob => `<div class="problem-item">• ${prob}</div>`).join('')}
+                    </div>
+                </div>
+                
+                <div class="time-complexity">⚡ ${pattern.timeComplexity}</div>
+                <span class="category-tag">${pattern.category}</span>
+            `;
+            
+            container.appendChild(card);
+        });
+
+        // Search functionality
+        searchBox.addEventListener('input', (e) => {
+            const searchTerm = e.target.value.toLowerCase();
+            const cards = document.querySelectorAll('.pattern-card');
+            
+            cards.forEach((card, index) => {
+                const pattern = patterns[index];
+                const searchableText = [
+                    pattern.title,
+                    pattern.trigger,
+                    ...pattern.keywords,
+                    ...pattern.problems,
+                    pattern.category
+                ].join(' ').toLowerCase();
+                
+                if (searchableText.includes(searchTerm)) {
+                    card.classList.remove('hidden');
+                } else {
+                    card.classList.add('hidden');
+                }
+            });
+        });
+    </script>
+</body>
+</html>
