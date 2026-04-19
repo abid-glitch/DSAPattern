@@ -1,0 +1,1712 @@
+FrontEnd 
+1. UI Layer (Modal component)
+2. Container Layer (worklist component)
+3. Service Layer(EmployeeService)
+4. Repo Layer(EmployeeApiservice)
+
+Backend (NestJS)
+1. controller(employeecontroller)
+2. Service layer(employee service + adapter)
+3. repo(employeerepo)
+4. External api- action setup API
+
+
+Employee.repository.ts 
+- Makes an http call to the action setup api 
+- Returning raw employeeDO[]  from external api 
+- Query parameter is name for searching employees 
+- Using rxjs observables for asynchronous operations 
+
+Employeeapi.service.ts 
+- http client wrapper for backend 
+- Preventing global loading spinner from showing headers 
+- And showing global loader on every keystroke is not efficient 
+
+Assign-associate-modal.ts 
+- User clicks “assign an associate” -> worklistpresentercomponent.onmenuitemclick() -> 
+- > worklistomponent.onopenaddassociatemodal() -> blueservice.open(assignassociatemodal, modaldata) -> modal appears with search input -> user types >= 3 characters -> debounced (250ms) -> onfilterchange() -> searchtermsubject.next(term) -> execute search -> searchemployees(term) -> employeeapiservice.retrievemployees(term) -> employeeapiservice http -> GET /api/employee?name=term -> backend: employeecontroller.retrievemployees() -> employee service.retrieveemployees() -> check cache, if miss call againn retrieveemployees(), external api call, filter by lob = ‘roc‘, limit by 20 results, cache for 5 min, return employees[] -> results displayed dropwdown -> user selects employee -> onselectiochange(), validation of no duplicate, enable assign button if valid, show error if duplicate -> user clicks assign -> onadd() method -> onassociateselected(employees) callback-> build externalusergroup with employee+role, replace existing or append, close modal on success 
+- 
+- MIN_SEARCH_LENGTH = 3  - Purpose: Minimum characters required before triggering API search   
+- EMPTY_RESPONSE: Employee[] = []  - Purpose: Reusable empty array constant  
+——————————————————————————————————————————————
+* export interface AddAssociateModalData {
+*     searchEmployees: (name: string) => Observable<Employee[]>;
+*     onAssociateSelected?: (employee: Employee) => void;
+*     existingEmployeeIds?: number[];
+*     existingEmployee?: { firstName: string; lastName: string } | null;
+* }
+-  searchEmployees: (name: string) => Observable<Employee[]>                                                                                                                                     
+-   - Type: Function that takes a search term and returns Observable of employees                        
+-   - Purpose: Dependency injection - parent provides the search implementation  
+- 
+-    onAssociateSelected?: (employee: Employee) => void (Optional)                                                                                                                                               
+-   - Type: Callback function triggered when user confirms selection                                     
+-   - Purpose: Allows parent to handle the actual assignment logic   
+
+- existingEmployeeIds?: number[] (Optional)                                                                                                                                                            
+-   - Type: Array of employee IDs already assigned                                                       
+-   - Purpose: Prevent duplicate assignments    
+
+-  existingEmployee?: { firstName, lastName } | null (Optional)                                         
+-                                                                                                        
+-   - Type: Object with name of currently assigned employee (for this role)                              
+-   - Purpose: Display warning banner "Currently assigned to [Name]"  
+——————————————————————————————————————————————
+private readonly _searchTermSubject = new Subject<string>();
+    private readonly _isSearching$ = new BehaviorSubject<boolean>(false);
+    private readonly _hasSearched$ = new BehaviorSubject<boolean>(false);
+    private readonly _isProcessing$ = new BehaviorSubject<boolean>(false);
+    private readonly _unSubscribe$ = new Subject<void>();
+
+- _searchTermSubject: Subject<string>                                                                  
+-                                                                                                        
+-   - Type: Subject - basic observable that can emit values                                              
+-   - Purpose: Stream of search terms entered by user          
+
+-  _isSearching$: BehaviorSubject<boolean>                                                              
+-                                                                                                        
+-   - Type: BehaviorSubject - remembers last value, starts with false                                    
+-   - Purpose: Track loading state during API call  
+
+- _hasSearched$: BehaviorSubject<boolean>                                                              
+-                                                                                                        
+-   - Type: BehaviorSubject starting with false                                                          
+-   - Purpose: Distinguish between "no search yet" vs "search completed with 0 results"    
+
+-   _isProcessing$: BehaviorSubject<boolean>                                                             
+-                                                                                                        
+-   - Type: BehaviorSubject starting with false                                                          
+-   - Purpose: Track "Assign" button processing state   
+
+- _unSubscribe$: Subject<void>                                                                         
+-                                                                                                        
+-   - Type: Subject used as unsubscription signal                                                        
+-   - Purpose: Clean up all subscriptions when modal closes   
+——————————————————————————————————————————————
+searchString = new FormControl<string>('');
+    employeeSearchResults$: Observable<Employee[]>;
+    isSearching$ = this._isSearching$.asObservable();
+    hasSearched$ = this._hasSearched$.asObservable();
+    isProcessing$ = this._isProcessing$.asObservable();
+
+-  employeeSearchResults$: Observable<Employee[]>                                                       
+-                                                                                                        
+-   - Initialized: In constructor (line 56)                                                              
+-   - Purpose: Stream of search results           
+
+——————————————————————————————————————————————
+ private _selectedEmployee: Employee | null = null;
+    private _canCloseModal = false;
+    private _originalClose: () => void;
+    private _isSelecting = false;
+    employeeExists = false;
+
+-  _selectedEmployee: Employee | null = null                                                                                                                                                            
+-   - Purpose: Store currently selected employee from dropdown    
+
+-  _canCloseModal = false                                                                               
+-                                                                                                        
+-   - Purpose: Control modal close behavior                                                              
+-   - Default: false - prevents accidental closure                                                       
+-   - Set to true: Only when user clicks "Cancel" or "Assign"   
+
+-  _originalClose: () => void                                                                           
+-   - Purpose: Store original modal close function                                                       
+-   - Why?: Modal close method gets overridden in constructor  
+
+-   _isSelecting = false                                                                                 
+-                                                                                                        
+-   - Purpose: Flag to prevent race condition                                                            
+-   - Problem: When user selects from dropdown, filterChange event fires too                             
+-   - Solution: Set flag true in onSelectionChange(), skip next onFilterChange()                         
+-   - Flow:                                                                                              
+-   User clicks option → onSelectionChange (set flag = true)                                             
+-                     → onFilterChange (check flag, skip if true, reset to false)                       
+- 
+-   employeeExists = false (Public)                                                                      
+-                                                                                                        
+-   - Purpose: Track if selected employee is already assigned                                            
+- - Reset: When search term becomes < 3 characters                                                                            
+
+——————————————————————————————————————————————
+ constructor(public modalRef: BlueModalRef<AssignAssociateModalComponent, AddAssociateModalData>) {
+        this._originalClose = this.modalRef.close.bind(this.modalRef);
+        this.modalRef.close = () => {
+            if (this._canCloseModal) {
+                this._originalClose();
+            }
+        };
+
+        this.employeeSearchResults$ = this._searchTermSubject.pipe(
+            distinctUntilChanged(),
+            switchMap((term) => this._executeSearch(term)),
+            startWith(EMPTY_RESPONSE),
+            shareReplay({ bufferSize: 1, refCount: false }),
+            takeUntil(this._unSubscribe$)
+        );
+
+        this.searchString.valueChanges.pipe(takeUntil(this._unSubscribe$)).subscribe((value) => {
+            if (value && value.length < MIN_SEARCH_LENGTH) {
+                this.employeeExists = false;
+            }
+        });
+    }
+
+-  Dependency Injection                                                                                                                                                                                  
+-   - modalRef: Reference to the modal instance  and passed 2 data types 
+
+- this._originalClose = this.modalRef.close.bind(this.modalRef);                                       
+-   this.modalRef.close = () => {                                                                        
+-       if (this._canCloseModal) {                                                                       
+-           this._originalClose();                                                                       
+-       }                                                                                                
+-   };                                                                                                   
+-   What This Does:                                                                                      
+-   1. Save Original: Store original close() method 
+- Why?                                                                                                 
+-                                                                                                        
+-   - Prevent Accidents: User can't close modal by clicking outside or pressing ESC                      
+-   - Force Choice: User must click "Cancel" or "Assign" button                                          
+-   - Data Loss Prevention: Ensures user doesn't lose selected employee by accident                      
+-                                                                                                        
+-   Flow:                                                                                                
+-                                                                                                        
+-   User clicks overlay → modalRef.close() called                                                        
+-                      → Custom close checks _canCloseModal                                              
+-                      → If false: Do nothing                                                            
+-                      → If true: Call _originalClose()                                                  
+-                                                                                                        
+-   User clicks "Cancel" → onCancel() sets _canCloseModal = true                                         
+-                       → modalRef.close() → Actually closes  
+
+- this.employeeSearchResults$ = this._searchTermSubject.pipe(                                          
+-       distinctUntilChanged(),                                                                          
+-       switchMap((term) => this._executeSearch(term)),                                                  
+-       startWith(EMPTY_RESPONSE),                                                                       
+-       shareReplay({ bufferSize: 1, refCount: false }),                                                 
+-       takeUntil(this._unSubscribe$)                                                                    
+-   );                                                                                                   
+-                                                                                                        
+-   Step-by-Step Breakdown:                                                                              
+-                                                                                                        
+-   1. distinctUntilChanged()                                                                            
+-   // Prevents duplicate consecutive searches                                                           
+-   "john" → "john" → "john doe"                                                                         
+-     ↓        ↓         ↓                                                                               
+-   Search   SKIP     Search                                                                             
+-                                                                                                        
+-   2. switchMap((term) => this._executeSearch(term))                                                    
+-   // Cancels previous search, starts new one                                                           
+-   User types "john" → API call starts                                                                  
+-   User types "johnny" (before "john" completes)                                                        
+-     → Cancel "john" call                                                                               
+-     → Start "johnny" call                                                                              
+-   Why switchMap?: Prevents race conditions where slow searches return after fast ones    
+-  3. startWith(EMPTY_RESPONSE)                                                                         
+-   // Initial value before any search                                                                   
+-   Modal opens → employeeSearchResults$ emits []                                                        
+-              → Template shows empty state                                                              
+-                                                                                                        
+-   4. shareReplay({ bufferSize: 1, refCount: false })                                                   
+-   // Multicast: Multiple subscribers get same result                                                   
+-   // bufferSize: 1 - Cache last emitted value                                                          
+-   // refCount: false - Keep alive even with 0 subscribers                                              
+-   Benefits:                                                                                            
+-   - Prevents duplicate API calls if multiple components subscribe                                      
+-   - New subscribers instantly get last cached result                                                   
+-                                                                                                        
+-   5. takeUntil(this._unSubscribe$)                                                                     
+-   // Auto-unsubscribe when modal destroyed                                                             
+-   ngOnDestroy() → _unSubscribe$.next()                                                                 
+-                → All subscriptions end                                                                 
+-                → No memory leaks  
+
+
+-  this.searchString.valueChanges.pipe(takeUntil(this._unSubscribe$))                                   
+-       .subscribe((value) => {                                                                          
+-           if (value && value.length < MIN_SEARCH_LENGTH) {                                             
+-               this.employeeExists = false;                                                             
+-           }                                                                                            
+-       });                                                                                              
+-                                                                                                        
+-   Purpose: Reset error state when user clears/shortens search                                          
+-                                                                                                        
+-   Flow:                                                                                                
+-                                                                                                        
+-   User types "John Doe" → Selects employee → employeeExists = true (error shown)                       
+-   User backspaces to "Jo" (< 3 chars)                                                                  
+-     → This subscription fires                                                                          
+-     → employeeExists = false                                                                           
+-     → Error message disappears                                                                         
+-                                                                                                        
+-   Why?                                                                                                 
+-                                                                                                        
+-   - Better UX: Error clears when user starts new search                                                
+-   - Prevents confusion: Old error message doesn't persist      
+
+
+
+- gOnDestroy(): void {                                                                                
+-       if (this._originalClose) {                                                                       
+-           this.modalRef.close = this._originalClose;                                                   
+-       }                                                                                                
+-       this._unSubscribe$.next();                                                                       
+-       this._unSubscribe$.complete();                                                                   
+-   }                                                                                                    
+-                                                                                                        
+-   Step 1: Restore Original Close Method (Lines 72-74)                                                  
+-                                                                                                        
+-   if (this._originalClose) {                                                                           
+-       this.modalRef.close = this._originalClose;                                                       
+-   }                                                                                                    
+-                                                                                                        
+-   Why?                                                                                                 
+-   - Modal reference may be reused                                                                      
+-   - Restoring prevents side effects on other modals                                                    
+-   - Clean up after yourself principle                                                                  
+-                                                                                                        
+-   Step 2: Trigger Unsubscription (Line 75)                                                             
+-                                                                                                        
+-   this._unSubscribe$.next();                                                                           
+-                                                                                                        
+-   Effect: All observables with .pipe(takeUntil(this._unSubscribe$)) immediately complete               
+-                                                                                                        
+-   Step 3: Complete Subject (Line 76)                                                                   
+-                                                                                                        
+-   this._unSubscribe$.complete();                                                                       
+-                                                                                                        
+-   Purpose: Signal that subject will never emit again
+
+
+——————————————————————————————————————————————
+private _executeSearch(term: string): Observable<Employee[]> {
+        if (term.length < MIN_SEARCH_LENGTH) {
+            this._isSearching$.next(false);
+            this._hasSearched$.next(false);
+            return of(EMPTY_RESPONSE);
+        }
+
+        this._isSearching$.next(true);
+        this._hasSearched$.next(true);
+        this.employeeExists = false;
+
+        if (!this.modalRef.context?.searchEmployees) {
+            this._isSearching$.next(false);
+            return of(EMPTY_RESPONSE);
+        }
+
+        return this.modalRef.context.searchEmployees(term).pipe(
+            tap(() => this._isSearching$.next(false)),
+            catchError((error) => {
+                console.error('Employee search error:', error);
+                this._isSearching$.next(false);
+                return of(EMPTY_RESPONSE);
+            })
+        );
+    }
+
+- if (term.length < MIN_SEARCH_LENGTH) {                                                               
+-       this._isSearching$.next(false);                                                                  
+-       this._hasSearched$.next(false);                                                                  
+-       return of(EMPTY_RESPONSE);                                                                       
+-   }                        
+- Logic:                                                                                               
+-   - If term is too short (< 3 characters)                                                              
+-   - Set searching state to false (no spinner)                                                          
+-   - Set searched state to false (don't show "No results")                                              
+-   - Return empty array immediately (no API call)       
+
+
+-  this._isSearching$.next(true);                                                                       
+-   this._hasSearched$.next(true);                                                                       
+-   this.employeeExists = false;                                                                         
+-                                                                                                        
+-   Before API call:                                                                                     
+-   1. Show spinner (_isSearching$ = true)                                                               
+-   2. Mark as searched (_hasSearched$ = true)                                                           
+-   3. Clear any duplicate error (employeeExists = false) 
+
+-  if (!this.modalRef.context?.searchEmployees) {                                                       
+-       this._isSearching$.next(false);                                                                  
+-       return of(EMPTY_RESPONSE);                                                                       
+-   }                                                                                                    
+-                                                                                                        
+-   Why?                                                                                                 
+-   - Prevents runtime error if parent didn't provide searchEmployees function                           
+-   - Defensive programming                                                                              
+-   - Graceful degradation 
+
+- return this.modalRef.context.searchEmployees(term).pipe(                                             
+-       tap(() => this._isSearching$.next(false)),                                                       
+-       catchError((error) => {                                                                          
+-           console.error('Employee search error:', error);                                              
+-           this._isSearching$.next(false);                                                              
+-           return of(EMPTY_RESPONSE);                                                                   
+-       })                                                                                               
+-   ); 
+-  tap(() => this._isSearching$.next(false))                                                            
+-   - Side Effect: Hide spinner when API call succeeds                                                   
+-   - Doesn't Transform: Results pass through unchanged                                                  
+-   catchError(...)                                                                                      
+-   - On Error: Log to console, hide spinner, return empty array 
+
+
+——————————————————————————————————————————————
+onFilterChange(evt: BlueTypeaheadFilterChange): void {
+        if (this._isSelecting) {
+            this._isSelecting = false;
+            return;
+        }
+        const term = evt.query?.trim() ?? '';
+        this._searchTermSubject.next(term);
+    }
+-  Purpose: Triggered when user types in search box                                                     
+-                                                                                                        
+-   Race Condition Prevention (Lines 106-109)                                                            
+-                                                                                                        
+-   if (this._isSelecting) {                                                                             
+-       this._isSelecting = false;                                                                       
+-       return;                                                                                          
+-   }                                                                                                    
+-                                                                                                        
+-   Problem:                                                                                             
+-   User clicks dropdown option                                                                          
+-     → onSelectionChange() fires (sets _isSelecting = true)                                             
+-     → ALSO triggers filterChange event                                                                 
+-     → Without this guard, would trigger new search!                                                    
+-                                                                                                        
+-   Solution: Skip this event when selecting from dropdown                                               
+-                                                                                                        
+-   Emit Search Term (Lines 110-111)                                                                     
+-                                                                                                        
+-   const term = evt.query?.trim() ?? '';                                                                
+-   this._searchTermSubject.next(term);                                                                  
+-                                                                                                        
+-   Flow:                                                                                                
+-   User types "john" → onFilterChange({ query: "john" })                                                
+-                    → trim() → "john"                                                                   
+-                    → _searchTermSubject.next("john")                                                   
+-                    → Search pipeline triggers (constructor lines 56-62)                                
+-                                                                                                        
+-   Optional Chaining: evt.query?.trim() - handles undefined safely                                      
+-   Nullish Coalescing: ?? '' - defaults to empty string if null/undefined 
+
+——————————————————————————————————————————————
+onSelectionChange(event: BlueSelectionListItemModel): void {
+        if (event.value) {
+            this._isSelecting = true;
+            this._isSearching$.next(false);
+            const employee = event.value as Employee;
+            this._selectedEmployee = employee;
+
+            const existingIds = this.modalRef.context?.existingEmployeeIds ?? [];
+            this.employeeExists = existingIds.some((id) => id === employee.id);
+        }
+    }
+
+- Purpose: Triggered when user selects employee from dropdown                                          
+-                                                                                                        
+-   Step-by-Step Flow:                                                                                   
+-                                                                                                        
+-   1. Set Selection Flag (Line 116)                                                                     
+-   this._isSelecting = true;                                                                            
+-   Prevents onFilterChange() from triggering search                                                     
+-                                                                                                        
+-   2. Hide Spinner (Line 117)                                                                           
+-   this._isSearching$.next(false);                                                                      
+-   User has made selection - stop showing loading state                                                 
+-                                                                                                        
+-   3. Type Cast & Store (Lines 118-119)                                                                 
+-   const employee = event.value as Employee;                                                            
+-   this._selectedEmployee = employee;                                                                   
+-   Extract employee object, store for later assignment                                                  
+-                                                                                                        
+-   4. Duplicate Detection (Lines 121-122)                                                               
+-   const existingIds = this.modalRef.context?.existingEmployeeIds ?? [];                                
+-   this.employeeExists = existingIds.some((id) => id === employee.id);                                  
+-                                                                                                        
+-   Logic:                                                                                               
+-   existingIds = [101, 102, 103]                                                                        
+-   selectedEmployee.id = 102                                                                            
+-                                                                                                        
+-   existingIds.some(id => id === 102)                                                                   
+-     → Returns true                                                                                     
+-     → employeeExists = true                                                                            
+-     → Error message shown                                                                              
+-     → "Assign" button disabled   
+
+——————————————————————————————————————————————
+displayFn = (item: BlueSelectionListItemModel) => {
+        const employee = item.value as Employee;
+        if (!employee?.firstName) {
+            return '';
+        }
+        return `${employee.firstName} ${employee.lastName}`.trim();
+    };
+-                                                                                                       
+-   displayFn = (item: BlueSelectionListItemModel) => {                                                  
+-       const employee = item.value as Employee;                                                         
+-       if (!employee?.firstName) {                                                                      
+-           return '';                                                                                   
+-       }                                                                                                
+-       return `${employee.firstName} ${employee.lastName}`.trim();                                      
+-   };                                                                                                   
+-                                                                                                        
+-   Purpose: Controls what displays in the typeahead input after selection                               
+-                                                                                                        
+-   Called By: Blue typeahead component via [displayFn]="displayFn"                                      
+-                                                                                                        
+-   Example:                                                                                             
+-                                                                                                        
+-   User selects: { firstName: "John", lastName: "Doe", ... }                                            
+-   displayFn returns: "John Doe"                                                                        
+-   Input field shows: "John Doe"    
+
+——————————————————————————————————————————————
+onCancel(): void {
+        this._canCloseModal = true;
+        this.modalRef.close();
+    }
+- onCancel(): void {                                                                                   
+-       this._canCloseModal = true;                                                                      
+-       this.modalRef.close();                                                                           
+-   }                                                                                                    
+-                                                                                                        
+-   Flow:                                                                                                
+-                                                                                                        
+-   1. Set _canCloseModal = true (unlock the modal)                                                      
+-   2. Call modalRef.close()                                                                             
+-   3. Custom close function (from constructor) checks flag                                              
+-   4. Flag is true → calls _originalClose()                                                             
+-   5. Modal actually closes   
+
+    onAdd(): void {
+        if (this._selectedEmployee && this.modalRef.context?.onAssociateSelected) {
+            this._isProcessing$.next(true);
+            this._canCloseModal = true;
+            this.modalRef.context.onAssociateSelected(this._selectedEmployee);
+        }
+    }
+- if (this._selectedEmployee && this.modalRef.context?.onAssociateSelected)                            
+-   - Ensure employee is selected                                                                        
+-   - Ensure callback function exists                                                                    
+-                                                                                                        
+-   Processing State (Line 141)                                                                          
+-                                                                                                        
+-   this._isProcessing$.next(true);                                                                      
+-   Effect:                                                                                              
+-   - Disables "Assign" and "Cancel" buttons                                                             
+-   - Changes button text to "Processing..."                                                             
+-                                                                                                        
+-   Unlock Modal (Line 142)                                                                              
+-                                                                                                        
+-   this._canCloseModal = true;                                                                          
+-   Allows parent callback to close modal                                                                
+-                                                                                                        
+-   Trigger Callback (Line 143)                                                                          
+-                                                                                                        
+-   this.modalRef.context.onAssociateSelected(this._selectedEmployee);                                   
+-   Parent Responsibility:                                                                               
+-   - Make API call to assign employee                                                                   
+-   - Close modal on success                                                                             
+-   - Show success toast                                                                                 
+-                                                                                                        
+-   Why Modal Doesn't Close Itself?                                                                      
+-   - Parent controls when to close (after API success)                                                  
+-   - Parent might want to show loading state longer      
+
+
+——————————————————————————————————————————————
+get canAdd(): boolean {
+        return this._selectedEmployee !== null && !this.employeeExists;
+    }
+- Purpose: Validate if "Assign" button should be enabled                                               
+-   Conditions:                                                                                          
+-   1. Employee must be selected (_selectedEmployee !== null)                                            
+-   2. Employee must NOT be duplicate (!this.employeeExists)                                             
+-   Returns:                                                                                             
+-   No selection:      false                                                                             
+-   Selected + unique: true                                                                              
+-   Selected + dupe:   false         
+
+    get isAddDisabled(): boolean {
+        return !this.canAdd || this.employeeExists || this._isProcessing$.value;
+    }
+- Purpose: Template binding for button [disabled] attribute                                            
+-                                                                                                        
+-   Conditions (ANY of these disable button):                                                            
+-                                                                                                        
+-   1. !this.canAdd - No valid selection                                                                 
+-   2. this.employeeExists - Duplicate employee (redundant with canAdd, but explicit)                    
+-   3. this._isProcessing$.value - Assignment in progress                                                
+-                                                                                                        
+-   Template Usage:                                                                                      
+-                                                                                                        
+-   <button [disabled]="isAddDisabled" (click)="onAdd()">                                                
+-       {{ isProcessing$ | async ? 'Processing...' : 'Assign' }}                                         
+-   </button>                  
+
+
+    get hasExistingAssociate(): boolean {
+        const existingIds = this.modalRef.context?.existingEmployeeIds ?? [];
+        return existingIds.length > 0;
+    }
+- Purpose: Show/hide warning banner at top of modal                                                    
+-                                                                                                        
+-   Template Usage:                                                                                      
+-                                                                                                        
+-   <ng-container *ngIf="hasExistingAssociate">                                                          
+-       <div class="alert-info">                                                                         
+-           Case currently assigned to {{ existingEmployeeName }}.                                       
+-           This action will update the assigned associate.                                              
+-       </div>                                                                                           
+-   </ng-container>     
+
+
+    get existingEmployeeName(): string {
+        const employee = this.modalRef.context?.existingEmployee;
+        if (employee?.firstName && employee?.lastName) {
+            return `${employee.firstName} ${employee.lastName}`;
+        }
+        return '';
+    }
+- Purpose: Get formatted name for warning banner                                                       
+-                                                                                                        
+-   Safety:                                                                                              
+-                                                                                                        
+-   - Checks if existingEmployee exists                                                                  
+-   - Checks if both name fields exist                                                                   
+-   - Returns empty string if incomplete data                                                            
+-                                                                                                        
+-   Example:                                                                                             
+-                                                                                                        
+-   existingEmployee = { firstName: "Jane", lastName: "Smith" }                                          
+-   Returns: "Jane Smith"                                                                                
+-                                                                                                        
+-   existingEmployee = null                                                                              
+-   Returns: ""       
+
+
+
+
+——————————————————————————————————————————————
+——————————————————————————————————————————————
+
+ Let me trace a complete user interaction:                                                            
+                                                                                                       
+  User Opens Modal:                                                                                    
+                                                                                                       
+  1. WorklistComponent calls BlueModalService.open()                                                   
+  2. Constructor executes                                                                              
+  3. Modal close override installed                                                                    
+  4. Search pipeline initialized                                                                       
+  5. employeeSearchResults$ starts with EMPTY_RESPONSE                                                 
+  6. Modal displays empty search box                                                                   
+                                                                                                       
+  User Types "joh":                                                                                    
+                                                                                                       
+  1. onFilterChange({ query: "joh" })                                                                  
+  2. _searchTermSubject.next("joh")                                                                    
+  3. Search pipeline: distinctUntilChanged() → term is new                                             
+  4. switchMap() → calls _executeSearch("joh")                                                         
+  5. _executeSearch checks: "joh".length = 3 ✓                                                         
+  6. _isSearching$.next(true) → Spinner appears                                                        
+  7. searchEmployees("joh") API call → Returns 5 employees                                             
+  8. tap() → _isSearching$.next(false) → Spinner disappears                                            
+  9. employeeSearchResults$ emits [5 employees]                                                        
+  10. Template renders dropdown with 5 options                                                         
+                                                                                                       
+  User Selects "John Doe":                                                                             
+                                                                                                       
+  1. onSelectionChange({ value: {id: 123, firstName: "John", ...} })                                   
+  2. _isSelecting = true (blocks next filterChange)                                                    
+  3. _selectedEmployee = {id: 123, ...}                                                                
+  4. Check existingEmployeeIds.some(id => id === 123)                                                  
+     → If found: employeeExists = true (error shown)                                                   
+     → If not found: employeeExists = false (can proceed)                                              
+  5. displayFn() returns "John Doe" → Shows in input                                                   
+  6. canAdd = true (if not duplicate)                                                                  
+  7. "Assign" button enabled                                                                           
+                                                                                                       
+  User Clicks "Assign":                                                                                
+                                                                                                       
+  1. onAdd() executes                                                                                  
+  2. _isProcessing$.next(true) → Button shows "Processing..."                                          
+  3. _canCloseModal = true → Modal unlockable                                                          
+  4. onAssociateSelected(employee) callback fires                                                      
+  5. Parent makes API call                                                                             
+  6. Parent closes modal on success                                                                    
+  7. ngOnDestroy() → Cleanup subscriptions 
+
+——————————————————————————————————————————————
+——————————————————————————————————————————————
+Assign associate.html 
+
+// event.stoppropagation - prevents click events from bubbling up to parent elements 
+<blue-modal [windowSize]="windowSize" (click)="$event.stopPropagation()"> 
+
+// title section
+    <ng-container blueContent="title">
+        <span>{{ 'worklist.addAssociate.title' | translate }}</span>
+    </ng-container>
+// header utility buttons - toplight
+    <ng-container blueContent="utils">
+        <button
+            blueButton
+            class="button-link"
+            (click)="onCancel()"
+            aria-label="close"
+            tabindex="-1"
+        >
+            <svg [blueIcon]="xIcon" class="icon"></svg>
+        </button>
+    </ng-container>
+
+// added click event to prevent clicks from closing modal and mouse down to prevent mouse down from triggering modal drag/move 
+    <ng-container blueContent="dialog-actions">
+        <div (click)="$event.stopPropagation()" (mousedown)="$event.stopPropagation()">
+// warning banner 
+            <ng-container *ngIf="hasExistingAssociate">
+                <div class="alert-info">
+                    <div class="alert-info-icon">
+                        <svg [blueIcon]="infoIcon" class="icon-md"></svg>
+                    </div>
+                    <div class="alert-info-text">
+                        {{ 'worklist.addAssociate.alreadyAssignedWarning' | translate: { name: existingEmployeeName } }}.
+                    </div>
+                </div>
+
+// search by name text
+            </ng-container>
+            <blue-field>
+                <label
+                    blueFieldLabel
+                    class="field-label search-label"
+                    [ngClass]="{
+                        'associate-label-required': employeeExists
+                    }"
+                >
+                    {{ 'worklist.addAssociate.searchLabel' | translate }}
+                </label>
+            </blue-field>
+
+
+            <div class="search-entity">
+                <blue-field>
+                    <div class="typeahead-wrapper">
+                        <blue-typeahead
+// Binds to component's searchString = new FormControl<string>('') 
+                            [formControl]="searchString"
+// here search triggers, fires when user types after debounce 
+                            (filterChange)="onFilterChange($event)"
+// fires when user selects from search output 
+                            (selectionChange)="onSelectionChange($event)"
+                            placeholder="{{ 'worklist.addAssociate.searchPlaceholder' | translate }}"
+                            aria-label="Search Associates"
+                            (click)="$event.stopPropagation()"
+                            (mousedown)="$event.stopPropagation()"
+// waits 250ms after user stops typing before firing filter change method as it prevents api call on every keystroke
+//   User types "j" → Wait 250ms                                                                          
+  User types "o" → Cancel previous timer, wait 250ms                                                   
+  User types "h" → Cancel previous timer, wait 250ms                                                   
+  User types "n" → Cancel previous timer, wait 250ms                                                   
+  250ms passes → Fire filterChange with "john" 
+                            [inputDebounceTime]="250"
+// input correctly shows in the input box 
+                            [displayFn]="displayFn"
+// preventing first result from being aut-highlighted 
+                            [autoActiveFirst]="false"
+// applies red background when duplicate associate selected 
+                            [ngClass]="{
+                                'override-required-bg': employeeExists
+                            }"
+                        >
+// subscribes to employeesearchresult observable and auto unsubscribe when component destroys and assign emitted value to employee results variable 
+                            <ng-container *ngIf="employeeSearchResults$ | async as employeeResults">
+// user has performed at least one search && search returned no results  && search is complete 
+                                @if ((hasSearched$ | async) && employeeResults.length === 0 && !(isSearching$ | async)) {
+// associate list rendering 
+                                    <blue-typeahead-option disabled>
+                                        {{ 'worklist.noResults' | translate }}
+                                    </blue-typeahead-option>
+                                } @else {
+                                    <blue-typeahead-option *ngFor="let employee of employeeResults" [value]="employee" (click)="$event.stopPropagation()">
+                                        <div class="employee-option">
+                                            <div class="employee-name">{{ employee.firstName }} {{ employee.lastName }} ({{employee.title}})</div>
+                                        </div>
+                                    </blue-typeahead-option>
+                                }
+                            </ng-container>
+                        </blue-typeahead>
+// loading spinner, shows when issearchinr observable emits true and hides when emits false 
+                        <div *ngIf="isSearching$ | async" class="spinner-container">
+                            <div class="spinner"></div>
+                        </div>
+                    </div>
+                </blue-field>
+            </div>
+// error message should appear when employee exists == true as listed 
+            <div *ngIf="employeeExists" class="associate-exists">
+                <svg [blueIcon]="alertIcon" class="w-4 h-4 align-octagon-icon"></svg>
+                <span class="align-message">
+                    {{ 'worklist.addAssociate.alreadyExists' | translate }}
+                </span>
+            </div>
+        </div>
+    </ng-container>
+
+
+// cancel button disabled during the time of processing or search to prevent mid cancel 
+    <ng-container blueContent="footer-end">
+        <div (click)="$event.stopPropagation()">
+            <button blueButton class="button-link" (click)="onCancel()" [disabled]="isProcessing$ | async">
+                {{ 'common.cancel' | translate }}
+            </button>
+// assign button 
+            <button
+                blueButton
+                [disabled]="isAddDisabled"
+                (click)="onAdd()"
+            >
+// when is processing means when processing.. then shows processing,, otherwise shows assign
+                <ng-container *ngIf="isProcessing$ | async; else assignText">
+                    {{ 'common.processing' | translate }}
+                </ng-container>
+                <ng-template #assignText>
+                    {{ 'worklist.addAssociate.assign' | translate }}
+                </ng-template>
+            </button>
+        </div>
+    </ng-container>
+</blue-modal>
+
+
+
+—
+ PART 2: 🔍 WHERE IS THE SEARCH SNIPPET HAPPENING?                                                    
+                                                                                                       
+  The Search Snippet is in Lines 43-71 - The <blue-typeahead> Component!                               
+                                                                                                       
+  Let me trace the complete search flow:                                                               
+                                                                                                       
+  ---                                                                                                  
+  📍 STEP 1: User Types in Input Box                                                                   
+                                                                                                       
+  Location: Line 44                                                                                    
+  <blue-typeahead [formControl]="searchString" [inputDebounceTime]="250">                              
+                                                                                                       
+  What Happens:                                                                                        
+  User types "j" → Debounce timer starts (250ms)                                                       
+  User types "o" → Timer resets                                                                        
+  User types "h" → Timer resets                                                                        
+  User types "n" → Timer resets                                                                        
+  250ms pass with no new input → Timer fires!                                                          
+                                                                                                       
+  ---                                                                                                  
+  📍 STEP 2: filterChange Event Fires                                                                  
+                                                                                                       
+  Location: Line 45                                                                                    
+  (filterChange)="onFilterChange($event)"                                                              
+                                                                                                       
+  Component Method (assign-associate-modal.component.ts:105-112):                                      
+  onFilterChange(evt: BlueTypeaheadFilterChange): void {                                               
+      if (this._isSelecting) {                                                                         
+          this._isSelecting = false;                                                                   
+          return;                                                                                      
+      }                                                                                                
+      const term = evt.query?.trim() ?? '';                                                            
+      this._searchTermSubject.next(term);  // ← Emits search term!                                     
+  }                                                                                                    
+                                                                                                       
+  ---                                                                                                  
+  📍 STEP 3: Search Observable Pipeline Triggers                                                       
+                                                                                                       
+  Location: Component constructor (lines 56-62):                                                       
+  this.employeeSearchResults$ = this._searchTermSubject.pipe(                                          
+      distinctUntilChanged(),                    // Skip duplicates                                    
+      switchMap((term) => this._executeSearch(term)),  // ← Execute search!                            
+      startWith(EMPTY_RESPONSE),                                                                       
+      shareReplay({ bufferSize: 1, refCount: false }),                                                 
+      takeUntil(this._unSubscribe$)                                                                    
+  );                                                                                                   
+                                                                                                       
+  When _searchTermSubject.next("john") is called:                                                      
+  1. distinctUntilChanged() checks if "john" is different from last search                             
+  2. switchMap() calls _executeSearch("john")                                                          
+  3. Results flow down pipeline to employeeSearchResults$                                              
+                                                                                                       
+  ---                                                                                                  
+  📍 STEP 4: _executeSearch Method Executes                                                            
+                                                                                                       
+  Location: Component (lines 79-103):                                                                  
+  private _executeSearch(term: string): Observable<Employee[]> {                                       
+      if (term.length < MIN_SEARCH_LENGTH) {  // Must be ≥3 chars                                      
+          this._isSearching$.next(false);                                                              
+          this._hasSearched$.next(false);                                                              
+          return of(EMPTY_RESPONSE);                                                                   
+      }                                                                                                
+                                                                                                       
+      this._isSearching$.next(true);  // ← Show spinner!                                               
+      this._hasSearched$.next(true);                                                                   
+      this.employeeExists = false;                                                                     
+                                                                                                       
+      // THIS IS WHERE THE CONNECTION HAPPENS! ↓↓↓                                                     
+      return this.modalRef.context.searchEmployees(term).pipe(                                         
+          tap(() => this._isSearching$.next(false)),  // ← Hide spinner                                
+          catchError((error) => {                                                                      
+              console.error('Employee search error:', error);                                          
+              this._isSearching$.next(false);                                                          
+              return of(EMPTY_RESPONSE);                                                               
+          })                                                                                           
+      );                                                                                               
+  }                                                                                                    
+                                                                                                       
+  Key Line:                                                                                            
+  this.modalRef.context.searchEmployees(term)                                                          
+                                                                                                       
+  This calls the function passed from parent component!                                                
+                                                             
+—
+
+
+
+
+—
+
+ONNECTION POINT 1: Parent Provides Search Function                                               
+                                                                                                       
+  Location: worklist.component.ts:716                                                                  
+  onOpenAddAssociateModal(...) {                                                                       
+      const modalData = {                                                                              
+          searchEmployees: (name: string) => this._employeeService.retrieveEmployees(name),            
+          // ↑↑↑ THIS IS THE FUNCTION THE MODAL CALLS!                                                 
+          // ...                                                                                       
+      };                                                                                               
+                                                                                                       
+      modalRef = this._blueModalService.open(AssignAssociateModalComponent, modalData);                
+  }                                                                                                    
+                                                                                                       
+  What Happens:                                                                                        
+  - Parent injects EmployeeService (line 75): private readonly _employeeService =                      
+  inject(EmployeeService)                                                                              
+  - Creates arrow function that calls this._employeeService.retrieveEmployees(name)                    
+  - Passes function to modal via modalData                                                             
+  - Modal receives it via this.modalRef.context.searchEmployees                                        
+                                                                                                       
+  ---                                                                                                  
+  🔗 CONNECTION POINT 2: Frontend EmployeeService                                                      
+                                                                                                       
+  Location: src/app/employee/services/employee.service.ts                                              
+  @Injectable({ providedIn: 'root' })                                                                  
+  export class EmployeeService {                                                                       
+      private readonly _employeeApi = inject(EmployeeApiService);                                      
+                                                                                                       
+      retrieveEmployees(name: string): Observable<Employee[]> {                                        
+          return this._employeeApi.retrieveEmployees(name);                                            
+          // ↑↑↑ Delegates to API service                                                              
+      }                                                                                                
+  }                                                                                                    
+                                                                                                       
+  Purpose: Thin wrapper around API service (domain layer)                                              
+                                                                                                       
+  ---                                                                                                  
+  🔗 CONNECTION POINT 3: EmployeeApiService - HTTP Call                                                
+                                                                                                       
+  Location: src/app/repository/services/employee-api.service.ts                                        
+  @Injectable({ providedIn: 'root' })                                                                  
+  export class EmployeeApiService {                                                                    
+      constructor(private readonly _http: HttpClient) {}                                               
+                                                                                                       
+      retrieveEmployees(name: string): Observable<Employee[]> {                                        
+          const headers = new HttpHeaders(HIDE_LOADER_HEADER);                                         
+                                                                                                       
+          // ↓↓↓ THIS IS THE HTTP CALL TO BACKEND! ↓↓↓                                                 
+          return this._http.get<Employee[]>(`/api/employee`, {                                         
+              params: { name: name.trim() },                                                           
+              headers: headers                                                                         
+          }).pipe(                                                                                     
+              catchError((error: HttpErrorResponse) => {                                               
+                  console.error('Employee API Error:', error);                                         
+                  return throwError(() => error);                                                      
+              })                                                                                       
+          );                                                                                           
+      }                                                                                                
+  }                                                                                                    
+                                                                                                       
+  HTTP Request Details:                                                                                
+  - Method: GET                                                                                        
+  - URL: /api/employee                                                                                 
+  - Query Parameter: ?name=john                                                                        
+  - Headers: HIDE_LOADER_HEADER (prevents global loading spinner)                                      
+  - Full URL Example: http://localhost:4200/api/employee?name=john                                     
+                                                                                                       
+  Proxy Configuration (proxy.conf.json):                                                               
+  {                                                                                                    
+    "/api": {                                                                                          
+      "target": "http://localhost:3000",                                                               
+      "secure": false                                                                                  
+    }                                                                                                  
+  }                                                                                                    
+                                                                                                       
+  Proxied Request: http://localhost:3000/api/employee?name=john                                        
+                                                                                                       
+  ---                                                                                                  
+  🔗 CONNECTION POINT 4: Backend Controller                                                            
+                                                                                                       
+  Location: server/src/employee/controllers/employee.controller.ts                                     
+  @UseGuards(AuthGuard('bearer'))  // ← Requires authentication                                        
+  @Controller('employee')                                                                              
+  export class EmployeeController {                                                                    
+      constructor(private readonly _service: EmployeeService) {}                                       
+                                                                                                       
+      @Get()  // ← GET /api/employee                                                                   
+      retrieveEmployees(@Query('name') name: string): Observable<Employee[]> {                         
+          this._logger.log(`Controller: Retrieving employees with name: ${name}`);                     
+          return this._service.retrieveEmployees(name);                                                
+          // ↑↑↑ Delegates to backend service                                                          
+      }                                                                                                
+  }                                                                                                    
+                                                                                                       
+  Route: GET /api/employee?name=john                                                                   
+  Authentication: Required via Bearer token (Okta)                                                     
+                                                                                                       
+  ---                                                                                                  
+  🔗 CONNECTION POINT 5: Backend EmployeeService                                                       
+                                                                                                       
+  Location: server/src/employee/services/employee.service.ts                                           
+  @Injectable()                                                                                        
+  export class EmployeeService {                                                                       
+      private readonly CACHE_TTL = 300000; // 5 minutes                                                
+      private readonly DEFAULT_RESULT_LIMIT = 20;                                                      
+                                                                                                       
+      constructor(                                                                                     
+          private readonly _employeeRepo: EmployeeRepository,                                          
+          private readonly _employeeAdapterService: EmployeeAdapterService,                            
+          @Inject(CACHE_MANAGER) private _cacheManager: Cache                                          
+      ) {}                                                                                             
+                                                                                                       
+      retrieveEmployees(name: string, limit?: number): Observable<Employee[]> {                        
+          const cacheKey = `employee_search:${name.toLowerCase().trim()}:${limit || 20}`;              
+                                                                                                       
+          // Check cache first                                                                         
+          return from(this._cacheManager.get<Employee[]>(cacheKey)).pipe(                              
+              switchMap((cachedResult) => {                                                            
+                  if (cachedResult) {                                                                  
+                      this._logger.log(`Cache hit for search: ${name}`);                               
+                      return of(cachedResult);                                                         
+                  }                                                                                    
+                                                                                                       
+                  // Cache miss - call repository                                                      
+                  return this._employeeRepo.retrieveEmployees(name).pipe(                              
+                      map((employeeDOs: EmployeeDO[]) => {                                             
+                          // Business logic:                                                           
+                          const filteredEmployeeDOs = this.filterByLineOfBusiness(employeeDOs);        
+                          const employees = this.convertToEmployee(filteredEmployeeDOs);               
+                          const limitedEmployees = this.limitResults(employees, limit || 20);          
+                                                                                                       
+                          // Cache for 5 minutes                                                       
+                          this._cacheManager.set(cacheKey, limitedEmployees, this.CACHE_TTL);          
+                                                                                                       
+                          return limitedEmployees;                                                     
+                      })                                                                               
+                  );                                                                                   
+              })                                                                                       
+          );                                                                                           
+      }                                                                                                
+                                                                                                       
+      private filterByLineOfBusiness(employeeDOs: EmployeeDO[]): EmployeeDO[] {                        
+          return employeeDOs.filter((emp) => emp.lineOfBusiness?.shortDescription === 'ROC');          
+          // ↑↑↑ Only employees from "ROC" line of business                                            
+      }                                                                                                
+  }                                                                                                    
+                                                                                                       
+  Business Logic:                                                                                      
+  1. Check cache (5-minute TTL)                                                                        
+  2. If cache miss, call repository                                                                    
+  3. Filter employees by LOB = 'ROC'                                                                   
+  4. Convert EmployeeDO → Employee                                                                     
+  5. Limit to 20 results                                                                               
+  6. Cache results                                                                                     
+  7. Return                                                                                            
+                                                                                                       
+  ---                                                                                                  
+  🔗 CONNECTION POINT 6: Backend EmployeeRepository - External API Call                                
+                                                                                                       
+  Location: server/src/repositories/employee/employee.repository.ts                                    
+  @Injectable()                                                                                        
+  export class EmployeeRepository {                                                                    
+      private readonly _employeeHeaders = {                                                            
+          Accept: 'application/x.employee+json;version=1',                                             
+          'Content-Type': 'application/x.employee+json;version=1'                                      
+      };                                                                                               
+                                                                                                       
+      constructor(                                                                                     
+          private readonly _http: HttpService,                                                         
+          private readonly _configService: ConfigService,                                              
+          private readonly _certService: CertService                                                   
+      ) {}                                                                                             
+                                                                                                       
+      retrieveEmployees(name: string): Observable<EmployeeDO[]> {                                      
+          const url = `${this._configService.get('ACTION_SETUP_API')}/employees`;                      
+          // ↑↑↑ External API URL from environment config                                              
+                                                                                                       
+          const config: AxiosRequestConfig = {                                                         
+              params: { name },  // Query param: ?name=john                                            
+              headers: this._employeeHeaders,  // Custom headers for external API                      
+              httpsAgent: this._certService.getHttpsAgent()  // SSL certificate                        
+          };                                                                                           
+                                                                                                       
+          // ↓↓↓ EXTERNAL API CALL! ↓↓↓                                                                
+          return this._http.get<EmployeeDO[]>(url, config).pipe(                                       
+              map((response) => {                                                                      
+                  this._logger.log(`Retrieved ${response.data.length} employees`);                     
+                  return response.data;                                                                
+              }),                                                                                      
+              catchError((error: unknown) => {                                                         
+                  this._logger.error(`Error retrieving employees`, error);                             
+                  return throwError(() => new HttpException(                                           
+                      'Error retrieving employees',                                                    
+                      HttpStatus.INTERNAL_SERVER_ERROR                                                 
+                  ));                                                                                  
+              })                                                                                       
+          );                                                                                           
+      }                                                                                                
+  }                                                                                                    
+                                                                                                       
+  External API Call:                                                                                   
+  - URL: ${ACTION_SETUP_API}/employees?name=john                                                       
+  - Method: GET                                                                                        
+  - Headers: Custom versioned headers                                                                  
+  - SSL: Certificate-based authentication                                                              
+  - Returns: Array of EmployeeDO objects   
+
+
+
+— 
+COMPLETE DATA FLOW DIAGRAM                                                                        
+                                                                                                       
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │                      USER INTERACTION                        │                                     
+  └─────────────────────────────────────────────────────────────┘                                      
+                              ↓                                                                        
+    User types "john" in <blue-typeahead> (HTML Line 44)                                               
+                              ↓                                                                        
+                Debounce 250ms (HTML Line 51)                                                          
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │              FRONTEND - MODAL COMPONENT                      │                                     
+  └─────────────────────────────────────────────────────────────┘                                      
+                              ↓                                                                        
+      (filterChange) event fires → onFilterChange() (TS:105)                                           
+                              ↓                                                                        
+      _searchTermSubject.next("john") (TS:111)                                                         
+                              ↓                                                                        
+      Observable pipeline → _executeSearch("john") (TS:79)                                             
+                              ↓                                                                        
+      this.modalRef.context.searchEmployees("john") (TS:95)                                            
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │          FRONTEND - WORKLIST CONTAINER                       │                                     
+  └─────────────────────────────────────────────────────────────┘                                      
+                              ↓                                                                        
+      searchEmployees: (name) =>                                                                       
+          this._employeeService.retrieveEmployees(name) (TS:716)                                       
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │          FRONTEND - EMPLOYEE SERVICE                         │                                     
+  │     src/app/employee/services/employee.service.ts            │                                     
+  └─────────────────────────────────────────────────────────────┘                                      
+                              ↓                                                                        
+      this._employeeApi.retrieveEmployees("john")                                                      
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │        FRONTEND - EMPLOYEE API SERVICE (HTTP)                │                                     
+  │     src/app/repository/services/employee-api.service.ts      │                                     
+  └─────────────────────────────────────────────────────────────┘                                      
+                              ↓                                                                        
+      HTTP GET /api/employee?name=john                                                                 
+                              ↓                                                                        
+                Proxy: localhost:4200 → localhost:3000                                                 
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │              BACKEND - EMPLOYEE CONTROLLER                   │                                     
+  │     server/src/employee/controllers/employee.controller.ts   │                                     
+  └─────────────────────────────────────────────────────────────┘                                      
+                              ↓                                                                        
+      @Get() retrieveEmployees(@Query('name') name: string)                                            
+                              ↓                                                                        
+      this._service.retrieveEmployees("john")                                                          
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │              BACKEND - EMPLOYEE SERVICE                      │                                     
+  │     server/src/employee/services/employee.service.ts         │                                     
+  └─────────────────────────────────────────────────────────────┘                                      
+                              ↓                                                                        
+      1. Check cache: employee_search:john:20                                                          
+      2. If miss → Call repository                                                                     
+      3. Filter by LOB = 'ROC'                                                                         
+      4. Limit to 20 results                                                                           
+      5. Cache for 5 minutes                                                                           
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │            BACKEND - EMPLOYEE REPOSITORY                     │                                     
+  │     server/src/repositories/employee/employee.repository.ts  │                                     
+  └─────────────────────────────────────────────────────────────┘                                      
+                              ↓                                                                        
+      HTTP GET ${ACTION_SETUP_API}/employees?name=john                                                 
+      Headers: application/x.employee+json;version=1                                                   
+      SSL Certificate: CertService                                                                     
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │              EXTERNAL API - ACTION SETUP                     │                                     
+  └─────────────────────────────────────────────────────────────┘                                      
+                              ↓                                                                        
+      Returns: EmployeeDO[] (Raw employee data)                                                        
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │              BACKEND - ADAPTER SERVICE                       │                                     
+  │     server/src/employee/adapters/employee-adapter.service.ts │                                     
+  └─────────────────────────────────────────────────────────────┘                                      
+                              ↓                                                                        
+      Convert EmployeeDO[] → Employee[]                                                                
+                              ↓                                                                        
+           Backend returns: Employee[]                                                                 
+                              ↓                                                                        
+           Frontend receives: Employee[]                                                               
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │              FRONTEND - MODAL COMPONENT                      │                                     
+  └─────────────────────────────────────────────────────────────┘                                      
+                              ↓                                                                        
+      employeeSearchResults$ emits Employee[]                                                          
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │              FRONTEND - HTML TEMPLATE                        │                                     
+  └─────────────────────────────────────────────────────────────┘                                      
+                              ↓                                                                        
+      <ng-container *ngIf="employeeSearchResults$ | async">                                            
+          <blue-typeahead-option *ngFor="let employee...">                                             
+              John Doe (Senior Analyst)                                                                
+          </blue-typeahead-option>                                                                     
+      </ng-container>                                                                                  
+                              ↓                                                                        
+                User sees dropdown with results!  
+
+
+
+
+————————————————————————————
+worklist.component.ts 
+
+- const existingEmployeeIds = currentExternalUserGroup.map((user: ExternalUserGroup) =>                
+-   Number(user.id));                                                                                    
+-                                                                                                        
+-   What it does:                                                                                        
+-   - Maps the array of user objects to just their IDs                                                   
+-   - Converts IDs to numbers using Number(user.id)                                                      
+-                                                                                                        
+-   Example:                                                                                             
+-   // Input:                                                                                            
+-   [                                                                                                    
+-       { id: 101, role: 'GMO', firstName: 'John', lastName: 'Doe' },                                    
+-       { id: 202, role: 'GCC', firstName: 'Jane', lastName: 'Smith' }                                   
+-   ]                                                                                                    
+-                                                                                                        
+-   // Output:                                                                                           
+-   [101, 202]                                                                                           
+-                                                                                                        
+-   Purpose:                                                                                             
+-   - Passed to modal for duplicate detection                                                            
+-   - Modal checks if selected employee ID exists in this array         
+
+-  let currentRole = '';                                                                                
+-   if (gmoUser) {                                                                                       
+-       currentRole = this.ROLE_GMO;                                                                     
+-   } else if (gccUser) {                                                                                
+-       currentRole = this.ROLE_GCC;                                                                     
+-   } else if (proUser) {                                                                                
+-       currentRole = this.ROLE_PRO;                                                                     
+-   }                                                                                                    
+-                                                                                                        
+-   Logic Flow:                                                                                          
+-                                                                                                        
+-   if (gmoUser === true)                                                                                
+-       → currentRole = 'GMO'                                                                            
+-   else if (gccUser === true)                                                                           
+-       → currentRole = 'GCC'                                                                            
+-   else if (proUser === true)                                                                           
+-       → currentRole = 'PRO'                                                                            
+-   else                                                                                                 
+-       → currentRole = '' (empty string)                                                                
+-                                                                                                        
+-   Why Determine Role?                                                                                  
+-                                                                                                        
+-   The modal needs to know which role slot the logged-in user is assigning for:                         
+-   - GMO user can only assign to GMO slot                                                               
+-   - GCC user can only assign to GCC slot                                                               
+-   - PRO user can only assign to PRO slot      
+
+- const existingEmployee = currentExternalUserGroup.find(                                              
+-       (user: ExternalUserGroup) => user.role === currentRole                                           
+-   );                                                                                                   
+-                                                                                                        
+-   What it does:                                                                                        
+-                                                                                                        
+-   Searches for an employee already assigned to the same role as the logged-in user.                    
+-                                                                                                        
+-   Example Scenario:                                                                                    
+-                                                                                                        
+-   Current Assignments:                                                                                 
+-   currentExternalUserGroup = [                                                                         
+-       { id: 101, role: 'GMO', firstName: 'John', lastName: 'Doe' },                                    
+-       { id: 202, role: 'GCC', firstName: 'Jane', lastName: 'Smith' }                                   
+-   ]                                                                                                    
+-                                                                                                        
+-   Logged-in User: GMO user (currentRole = 'GMO')                                                       
+-                                                                                                        
+-   find() searches for:                                                                                 
+-   user.role === 'GMO'                                                                                  
+-                                                                                                        
+-   Result:                                                                                              
+-   existingEmployee = { id: 101, role: 'GMO', firstName: 'John', lastName: 'Doe' }                      
+-                                                                                                        
+-   Purpose:                                                                                             
+-                                                                                                        
+-   - Show warning banner in modal: "Case currently assigned to John Doe"    
+
+- let modalRef: BlueModalRef<AssignAssociateModalComponent>;
+- Problem: modalRef is used inside onAssociateSelected callback (line 757)                             
+-   Solution: Declare variable in outer scope so callback can access it later                            
+-                                                                                                        
+-   Usage: Callback needs to call modalRef.close() after successful assignment   
+
+- const modalData = {                                                                                  
+-       searchEmployees: (name: string) => this._employeeService.retrieveEmployees(name),                
+-       existingEmployeeIds: existingEmployeeIds,                                                        
+-       existingEmployee: existingEmployee ? {                                                           
+-           firstName: existingEmployee.firstName,                                                       
+-           lastName: existingEmployee.lastName                                                          
+-       } : null,                                                                                        
+-       onAssociateSelected: (employee: Employee) => {                                                   
+-           // ... callback implementation                                                               
+-       }                                                                                                
+-   };                                                                                                   
+-                                                                                                        
+-   ---                                                                                                  
+-   Property 1: searchEmployees Function (Line 716)                                                      
+-                                                                                                        
+-   searchEmployees: (name: string) => this._employeeService.retrieveEmployees(name),                    
+-                                                                                                        
+-   What it does:                                                                                        
+-   - Provides search function to the modal                                                              
+-   - Arrow function that calls EmployeeService.retrieveEmployees()                                      
+-                                                                                                        
+-   How Modal Uses It:                                                                                   
+-   // Inside modal component:                                                                           
+-   this.modalRef.context.searchEmployees("john")                                                        
+-       .pipe(...)                                                                                       
+-       .subscribe(employees => {                                                                        
+-           // Display results in dropdown                                                               
+-       });                                                                                              
+-                                                                                                        
+-   Why Pass Function Instead of Service?                                                                
+-   - Dependency Injection: Modal doesn't need to know about EmployeeService      
+
+- existingEmployeeIds Array (Line 717)                                                     
+-                                                                                                        
+-   existingEmployeeIds: existingEmployeeIds,                                                            
+-                                                                                                        
+-   Value: Array of employee IDs already assigned (e.g., [101, 202])                                     
+-                                                                                                        
+-   How Modal Uses It:                                                                                   
+-   // Modal checks for duplicates:                                                                      
+-   this.employeeExists = existingIds.some((id) => id === employee.id);                                  
+-                                                                                                        
+-   UI Effect: Shows error message if user selects someone already assigned 
+
+-                                                                                                      
+-   existingEmployee: existingEmployee ? {                                                               
+-       firstName: existingEmployee.firstName,                                                           
+-       lastName: existingEmployee.lastName                                                              
+-   } : null,                                                                                            
+-                                                                                                        
+-   Logic:                                                                                               
+-   - If employee found for this role → Extract just firstName and lastName                              
+-   - If no employee for this role → Set to null                                                         
+-                                                                                                        
+-   How Modal Uses It:                                                                                   
+-   <!-- Warning banner at top of modal -->                                                              
+-   <div *ngIf="existingEmployee">                                                                       
+-       Case currently assigned to {{ existingEmployeeName }}.                                           
+-       This action will update the assigned associate.                                                  
+-   </div>                                                                                               
+-                                                                                                        
+-   Example:                                                                                             
+-   // GMO role has John Doe assigned                                                                    
+-   existingEmployee = { firstName: 'John', lastName: 'Doe' }                                            
+-                                                                                                        
+-   // Modal displays:                                                                                   
+-   "Case currently assigned to John Doe. This action will update the assigned associate."    
+
+- onAssociateSelected Callback (Lines 722-766)                                             
+-                                                                                                        
+-   This is the most complex part - the callback executed when user confirms assignment.                 
+-                                                                                                        
+-   onAssociateSelected: (employee: Employee) => {                                                       
+-       // ... implementation                                                                            
+-   }                                                                                                    
+-                                                                                                        
+-   When Called: User selects employee and clicks "Assign" button in modal                               
+-                                                                                                        
+-   Parameter: employee - The selected employee object from the search results                           
+-                                                                                                        
+-   Let's break down the callback implementation:                                                        
+-                                                                                                        
+-   ---                                                                                                  
+-   Callback Step 1: Re-Determine Role (Lines 723-731)                                                   
+-                                                                                                        
+-   // Determine the role based on logged-in user                                                        
+-   let role = '';                                                                                       
+-   if (gmoUser) {                                                                                       
+-       role = this.ROLE_GMO;                                                                            
+-   } else if (gccUser) {                                                                                
+-       role = this.ROLE_GCC;                                                                            
+-   } else if (proUser) {                                                                                
+-       role = this.ROLE_PRO;                                                                            
+-   }                                                                                                    
+-                                                                                                        
+-   Why Re-Determine?                                                                                    
+-   - Callback is executed later (closure)                                                               
+-   - Explicitly determine role again for clarity                                                        
+-   - Could have reused currentRole from outer scope, but this is more readable                          
+-                                                                               
+
+- const newUser: ExternalUserGroup = {                                                                 
+-       id: employee.id,                                                                                 
+-       role: role,                                                                                      
+-       firstName: employee.firstName,                                                                   
+-       lastName: employee.lastName                                                                      
+-   };                                                                                                   
+-                                                                                                        
+-   What it does:                                                                                        
+-   Creates a new ExternalUserGroup object combining:                                                    
+-   - Employee data from search result                                                                   
+-   - Role from logged-in user type                                                                      
+-                                                                                                        
+-   Example:                                                                                             
+-   // Selected employee from search:                                                                    
+-   employee = {                                                                                         
+-       id: 303,                                                                                         
+-       firstName: 'Bob',                                                                                
+-       lastName: 'Johnson',                                                                             
+-       email: 'bob.johnson@example.com',                                                                
+-       title: 'Senior Analyst',                                                                         
+-       // ... other fields                                                                              
+-   }                                                                                                    
+-                                                                                                        
+-   // Logged-in user: GMO                                                                               
+-   role = 'GMO'                                                                                         
+-                                                                                                        
+-   // New user entry:                                                                                   
+-   newUser = {                                                                                          
+-       id: 303,                                                                                         
+-       role: 'GMO',                                                                                     
+-       firstName: 'Bob',                                                                                
+-       lastName: 'Johnson'                                                                              
+-   }       
+
+- Find Existing Role Index (Lines 741-744)                                            
+-                                                                                                        
+-   // Check if user with same role already exists and replace, otherwise add                            
+-   const existingRoleIndex = currentExternalUserGroup.findIndex(                                        
+-       (user: ExternalUserGroup) => user.role === role                                                  
+-   );                                                                                                   
+-                                                                                                        
+-   What it does:                                                                                        
+-   Searches for the index of an existing user with the same role.                                       
+-                                                                                                        
+-   Example:                                                                                             
+-   currentExternalUserGroup = [                                                                         
+-       { id: 101, role: 'GMO', firstName: 'John', lastName: 'Doe' },      // index 0                    
+-       { id: 202, role: 'GCC', firstName: 'Jane', lastName: 'Smith' }     // index 1                    
+-   ]                                                                                                    
+-                                                                                                        
+-   // GMO user assigning:                                                                               
+-   role = 'GMO'                                                                                         
+-                                                                                                        
+-   // findIndex searches for user.role === 'GMO'                                                        
+-   existingRoleIndex = 0  // Found John Doe at index 0                                                  
+-                                                                                                        
+-   If no match found:                                                                                   
+-   existingRoleIndex = -1  // Not found  
+
+- const updatedExternalUserGroup = existingRoleIndex !== -1                                            
+-       ? currentExternalUserGroup.map((user: ExternalUserGroup, index: number) =>                       
+-           index === existingRoleIndex ? newUser : user)                                                
+-       : [...currentExternalUserGroup, newUser];                                                        
+-                                                                                                        
+-   This is a conditional (ternary) operator - let me break it down:                                     
+-                                                                                                        
+-   Condition: existingRoleIndex !== -1                                                                  
+-   - true → Role exists, replace it                                                                     
+-   - false → Role doesn't exist, add it                                                                 
+-                                                                                                        
+-   ---                                                                                                  
+-   Case A: Role Exists (REPLACE)                                                                        
+-                                                                                                        
+-   // If existingRoleIndex = 0 (found at index 0)                                                       
+-   currentExternalUserGroup.map((user, index) =>                                                        
+-       index === existingRoleIndex ? newUser : user                                                     
+-   )                                                                                                    
+-                                                                                                        
+-   How map() works here:                                                                                
+-   // Original:                                                                                         
+-   [                                                                                                    
+-       { id: 101, role: 'GMO', firstName: 'John', lastName: 'Doe' },      // index 0                    
+-       { id: 202, role: 'GCC', firstName: 'Jane', lastName: 'Smith' }     // index 1                    
+-   ]                                                                                                    
+-                                                                                                        
+-   // map() iteration:                                                                                  
+-   index 0: index === 0 ? newUser : user  →  newUser (REPLACE!)                                         
+-   index 1: index === 0 ? newUser : user  →  user (keep as is)                                          
+-                                                                                                        
+-   // Result:                                                                                           
+-   [                                                                                                    
+-       { id: 303, role: 'GMO', firstName: 'Bob', lastName: 'Johnson' },  // NEW!                        
+-       { id: 202, role: 'GCC', firstName: 'Jane', lastName: 'Smith' }    // unchanged                   
+-   ]                                                                                                    
+-                                                                                                        
+-   Effect: John Doe (GMO) is replaced with Bob Johnson (GMO)                                            
+-                                                                                                        
+-   ---                                                                                                  
+-   Case B: Role Doesn't Exist (ADD)                                                                     
+-                                                                                                        
+-   [...currentExternalUserGroup, newUser]                                                               
+-                                                                                                        
+-   Spread Operator: Creates new array with all existing users + new user                                
+-                                                                                                        
+-   Example:                                                                                             
+-   // Original (no GMO user):                                                                           
+-   [                                                                                                    
+-       { id: 202, role: 'GCC', firstName: 'Jane', lastName: 'Smith' }                                   
+-   ]                                                                                                    
+-                                                                                                        
+-   // Spread + add:                                                                                     
+-   [                                                                                                    
+-       { id: 202, role: 'GCC', firstName: 'Jane', lastName: 'Smith' },    // existing                   
+-       { id: 303, role: 'GMO', firstName: 'Bob', lastName: 'Johnson' }    // NEW!                       
+-   ]                                                                                                    
+-                                                       
+
+
+- const updateData = { externalUserGroup: updatedExternalUserGroup };                                  
+-                                                                                                        
+-   What it does:                                                                                        
+-   Wraps the updated user group in an object for API call.                                              
+-                                                                                                        
+-   Example Payload:                                                                                     
+-   {                                                                                                    
+-       externalUserGroup: [                                                                             
+-           { id: 303, role: 'GMO', firstName: 'Bob', lastName: 'Johnson' },                             
+-           { id: 202, role: 'GCC', firstName: 'Jane', lastName: 'Smith' }                               
+-       ]                                                                                                
+-   }                                                                                                    
+-                                                                                                        
+-   ---                                                                                                  
+-   Callback Step 6: Call API to Update (Lines 754-765)                                                  
+-                                                                                                        
+-   // Call API to update                                                                                
+-   this._workListService.updateExternalUserGroup(item.data.id, updateData).pipe(                        
+-       first(),                                                                                         
+-       tap(() => {                                                                                      
+-           modalRef.close();                                                                            
+-           this.onReload(this.en.worklist.item.assignSuccess);                                          
+-       })                                                                                               
+-   ).subscribe({                                                                                        
+-       error: (error: unknown) => {                                                                     
+-           console.error(this.en.worklist.item.assignError, error);                                     
+-           modalRef.close();                                                                            
+-       }                                                                                                
+-   });                                                                                                  
+-                                                                                                        
+-   Line 754: API Call                                                                                   
+-   this._workListService.updateExternalUserGroup(item.data.id, updateData)                              
+-                                                                                                        
+-   - Method: updateExternalUserGroup(caseId, data)                                                      
+-   - Parameters:                                                                                        
+-     - item.data.id - Case/transaction ID                                                               
+-     - updateData - New external user group                                                             
+-                                                                                                        
+-   Returns: Observable of API response                                                                  
+-                                                                                                        
+-   ---                                                                                                  
+-   Line 755: first() Operator                                                                           
+-   .pipe(first(), ...)                                                                                  
+-                                                                                                        
+-   Purpose:                                                                                             
+-   - Complete observable after first emission                                                           
+-   - Automatically unsubscribes                                                                         
+-   - Prevents multiple API calls                                                                        
+-                                                                                                        
+-   ---                                                                                                  
+-   Lines 756-759: Success Handler                                                                       
+-   tap(() => {                                                                                          
+-       modalRef.close();                                                                                
+-       this.onReload(this.en.worklist.item.assignSuccess);                                              
+-   })                                                                                                   
+-                                                                                                        
+-   When Executed: API call succeeds                                                                     
+-                                                                                                        
+-   Actions:                                                                                             
+-   1. Close Modal: modalRef.close()                                                                     
+-   2. Reload Worklist: this.onReload(...)                                                               
+-     - Refreshes worklist data                                                                          
+-     - Shows updated assignments                                                                        
+-   3. Show Success Toast: this.en.worklist.item.assignSuccess                                           
+-     - Translation: "Associate assigned successfully"                                                   
+-     - Green toast notification for 3 seconds                                                           
+-                                                                                                        
+-   ---                                                                                                  
+-   Lines 760-765: Error Handler                                                                         
+-   .subscribe({                                                                                         
+-       error: (error: unknown) => {                                                                     
+-           console.error(this.en.worklist.item.assignError, error);                                     
+-           modalRef.close();                                                                            
+-       }                                                                                                
+-   });                                                                                                  
+-                                                                                                        
+-   When Executed: API call fails                                                                        
+-                                                                                                        
+-   Actions:                                                                                             
+-   1. Log Error: console.error(...) with message "Failed to assign associate"                           
+-   2. Close Modal: modalRef.close() - don't leave modal open on error                                   
+-                                                                                                        
+-   Note: No toast shown on error (could be enhancement)                                                 
+-                                                                                                        
+-   ---                                                                                                  
+-   🔷 SECTION 6: OPEN THE MODAL (Line 769)                                                              
+-                                                                                                        
+-   modalRef = this._blueModalService.open(AssignAssociateModalComponent, modalData);                    
+-                                                                                                        
+-   What it does:                                                                                        
+-                                                                                                        
+-   _blueModalService.open():                                                                            
+-   - Blue framework service for opening modals                                                          
+-   - Returns BlueModalRef - reference to opened modal                                                   
+-                                                                                                        
+-   Parameters:                                                                                          
+-   1. Component Class: AssignAssociateModalComponent                                                    
+-   2. Context Data: modalData object                                                                    
+-                                                                                                        
+-   Assignment: Stores reference in modalRef variable declared earlier                                   
+-                                                                                                        
+-   Modal Access to Data:                                                                                
+-   // Inside modal component:                                                                           
+-   this.modalRef.context.searchEmployees(...)                                                           
+-   this.modalRef.context.existingEmployeeIds                                                            
+-   this.modalRef.context.existingEmployee                                                               
+-   this.modalRef.context.onAssociateSelected(...) 
+
+  Scenario: GMO User Assigns Bob Johnson to Replace John Doe                                           
+                                                                                                       
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │ Step 1: User Clicks "Assign to an associate" Menu          │                                       
+  └─────────────────────────────────────────────────────────────┘                                      
+                              ↓                                                                        
+      onOpenAddAssociateModal(item, false, true, false)                                                
+          gccUser = false                                                                              
+          gmoUser = true  ← GMO user                                                                   
+          proUser = false                                                                              
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │ Step 2: Extract Current Assignments                         │                                      
+  └─────────────────────────────────────────────────────────────┘                                      
+      currentExternalUserGroup = [                                                                     
+          { id: 101, role: 'GMO', firstName: 'John', lastName: 'Doe' },                                
+          { id: 202, role: 'GCC', firstName: 'Jane', lastName: 'Smith' }                               
+      ]                                                                                                
+                                                                                                       
+      existingEmployeeIds = [101, 202]                                                                 
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │ Step 3: Determine User's Role                               │                                      
+  └─────────────────────────────────────────────────────────────┘                                      
+      gmoUser = true  →  currentRole = 'GMO'                                                           
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │ Step 4: Find Existing Employee for GMO Role                 │                                      
+  └─────────────────────────────────────────────────────────────┘                                      
+      existingEmployee = { id: 101, role: 'GMO', firstName: 'John', lastName: 'Doe' }                  
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │ Step 5: Open Modal with Configuration                       │                                      
+  └─────────────────────────────────────────────────────────────┘                                      
+      Modal displays:                                                                                  
+      - Warning: "Case currently assigned to John Doe..."                                              
+      - Search box for finding new associate                                                           
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │ Step 6: User Searches and Selects "Bob Johnson"             │                                      
+  └─────────────────────────────────────────────────────────────┘                                      
+      Employee ID: 303                                                                                 
+      - Search: User types "bob"                                                                       
+      - Results: Shows Bob Johnson                                                                     
+      - Selection: User clicks on Bob Johnson                                                          
+      - Validation: 303 not in [101, 202] ✓                                                            
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │ Step 7: User Clicks "Assign" Button                         │                                      
+  └─────────────────────────────────────────────────────────────┘                                      
+      onAssociateSelected(employee) callback fires                                                     
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │ Step 8: Build New User Entry                                │                                      
+  └─────────────────────────────────────────────────────────────┘                                      
+      newUser = {                                                                                      
+          id: 303,                                                                                     
+          role: 'GMO',                                                                                 
+          firstName: 'Bob',                                                                            
+          lastName: 'Johnson'                                                                          
+      }                                                                                                
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │ Step 9: Find Existing GMO Role                              │                                      
+  └─────────────────────────────────────────────────────────────┘                                      
+      existingRoleIndex = 0  (John Doe at index 0)                                                     
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │ Step 10: Replace John Doe with Bob Johnson                  │                                      
+  └─────────────────────────────────────────────────────────────┘                                      
+      BEFORE:                                                                                          
+      [                                                                                                
+          { id: 101, role: 'GMO', firstName: 'John', lastName: 'Doe' },                                
+          { id: 202, role: 'GCC', firstName: 'Jane', lastName: 'Smith' }                               
+      ]                                                                                                
+                                                                                                       
+      AFTER:                                                                                           
+      [                                                                                                
+          { id: 303, role: 'GMO', firstName: 'Bob', lastName: 'Johnson' },  ← REPLACED!                
+          { id: 202, role: 'GCC', firstName: 'Jane', lastName: 'Smith' }                               
+      ]                                                                                                
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │ Step 11: Call API to Update                                 │                                      
+  └─────────────────────────────────────────────────────────────┘                                      
+      PATCH /api/worklist/{caseId}                                                                     
+      Body: {                                                                                          
+          externalUserGroup: [...]                                                                     
+      }                                                                                                
+                              ↓                                                                        
+  ┌─────────────────────────────────────────────────────────────┐                                      
+  │ Step 12: API Success - Close Modal & Reload                 │                                      
+  └─────────────────────────────────────────────────────────────┘                                      
+      - Modal closes                                                                                   
+      - Worklist refreshes                                                                             
+      - Toast: "Associate assigned successfully" (green)                                               
+      - Worklist now shows Bob Johnson as GMO    
+
+
+
+
+
+
